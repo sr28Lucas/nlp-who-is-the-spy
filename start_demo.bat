@@ -1,6 +1,7 @@
 @echo off
 setlocal
+chcp 65001 >nul
 pushd "%~dp0"
-powershell -NoProfile -ExecutionPolicy Bypass -File ".\scripts\start_demo.ps1" -Interactive
+uv run python scripts\start_demo.py --interactive
 popd
 pause
