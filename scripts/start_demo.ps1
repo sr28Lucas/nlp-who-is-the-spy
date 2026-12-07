@@ -12,10 +12,12 @@ param(
     [string]$Tunnel = "cloudflare",
     [int]$Port = 8000,
     [switch]$Offline,
-    [switch]$NoBrowser
+    [switch]$NoBrowser,
+    [switch]$Interactive
 )
 
 $ErrorActionPreference = "Stop"
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
 $WorkspaceParent = Split-Path -Parent $ProjectRoot
 $WorkspaceGrandParent = if ($WorkspaceParent) { Split-Path -Parent $WorkspaceParent } else { $null }
@@ -23,6 +25,23 @@ $WorkspaceGrandParent = if ($WorkspaceParent) { Split-Path -Parent $WorkspacePar
 Write-Host "============================================================" -ForegroundColor Cyan
 Write-Host "  誰是臥底 × AI  一鍵 Demo 啟動器" -ForegroundColor Cyan
 Write-Host "============================================================" -ForegroundColor Cyan
+
+if ($Interactive) {
+    Write-Host "  [1] 現場 Demo 模式（Cloudflare Quick Tunnel，推薦免帳號）" -ForegroundColor Green
+    Write-Host "  [2] 本機 / 區網熱點模式（無反代）" -ForegroundColor White
+    Write-Host "  [3] 100% 離線備援模式（本地靜態資源 + Ollama）" -ForegroundColor Yellow
+    Write-Host "  [4] ngrok 反代模式" -ForegroundColor White
+    Write-Host "============================================================" -ForegroundColor Cyan
+    $choice = Read-Host "請選擇模式 (直接按 Enter 預設 1)"
+    if ([string]::IsNullOrWhiteSpace($choice)) { $choice = "1" }
+    switch ($choice.Trim()) {
+        "1" { $Tunnel = "cloudflare" }
+        "2" { $Tunnel = "none" }
+        "3" { $Tunnel = "none"; $Offline = $true }
+        "4" { $Tunnel = "ngrok" }
+        default { $Tunnel = "cloudflare" }
+    }
+}
 
 # 1. 確保 .env 存在
 $EnvFile = Join-Path $ProjectRoot ".env"
