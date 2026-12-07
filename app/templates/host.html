@@ -151,10 +151,20 @@
               <input id="cfgCustomSpy" type="text" placeholder="自訂臥底詞（選填）" class="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
             </div>
 
-            <div class="rounded-2xl bg-slate-950/80 border border-slate-800 p-3 space-y-2">
+            <div class="rounded-2xl bg-slate-950/80 border border-slate-800 p-3 space-y-2.5">
               <div class="text-sky-300 font-bold">LLM 後端切換（節省免費額度）</div>
-              <select id="cfgPlayerModel" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white" title="AI 玩家模型"></select>
-              <select id="cfgAnalyzerModel" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white" title="探測器與分析模型"></select>
+              <div>
+                <label for="cfgPlayerModel" class="block text-slate-300 font-semibold mb-1">
+                  AI 玩家主力模型 <span class="text-slate-500 font-normal">（思考、發言、投票、猜詞）</span>
+                </label>
+                <select id="cfgPlayerModel" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white"></select>
+              </div>
+              <div>
+                <label for="cfgAnalyzerModel" class="block text-slate-300 font-semibold mb-1">
+                  探測器與賽後分析模型 <span class="text-slate-500 font-normal">（說謊評分、翻盤比對、賽評）</span>
+                </label>
+                <select id="cfgAnalyzerModel" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white"></select>
+              </div>
             </div>
 
             <label class="flex items-center gap-2 text-slate-300 cursor-pointer">

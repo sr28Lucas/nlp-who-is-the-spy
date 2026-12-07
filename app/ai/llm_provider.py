@@ -16,7 +16,7 @@ from app.config import Settings, get_settings
 
 T = TypeVar("T", bound=BaseModel)
 
-# 供主控台下拉選單使用的建議模型清單（兼顧免費額度與本地推論）
+# 供主控台下拉選單使用的建議模型清單（優先列出免費額度寬裕與本地模型）
 AVAILABLE_MODELS: dict[str, list[dict[str, str]]] = {
     "ollama": [
         {"id": "qwen3.5:9b", "label": "Ollama · Qwen 3.5 9B（本地預設）"},
@@ -24,9 +24,12 @@ AVAILABLE_MODELS: dict[str, list[dict[str, str]]] = {
         {"id": "qwen2.5:7b", "label": "Ollama · Qwen 2.5 7B"},
     ],
     "gemini": [
-        {"id": "gemini-4-hydrogen", "label": "Gemini 4 Hydrogen（雲端均衡主力）"},
-        {"id": "gemini-3.5-flash-lite", "label": "Gemini 3.5 Flash-Lite（最省額度／高速）"},
-        {"id": "gemini-3.1-flash-lite", "label": "Gemini 3.1 Flash-Lite（超輕量）"},
+        {"id": "gemini-3.5-flash-lite", "label": "Gemini 3.5 Flash-Lite（免費額度首選／高速）"},
+        {"id": "gemini-3.1-flash-lite", "label": "Gemini 3.1 Flash-Lite（超輕量／高頻免費）"},
+        {"id": "gemma-4-26b-a4b-it", "label": "Gemma 4 26B MoE（全免費雲端開放模型／快）"},
+        {"id": "gemma-4-31b-it", "label": "Gemma 4 31B（全免費雲端開放模型／強）"},
+        {"id": "gemini-3.8-flash", "label": "Gemini 3.8 Flash（雲端中階）"},
+        {"id": "gemini-4-hydrogen", "label": "Gemini 4 Hydrogen（免費額度較緊）"},
     ],
 }
 
@@ -87,7 +90,7 @@ class GeminiProvider(BaseLLMProvider):
 
     provider_name = "gemini"
 
-    def __init__(self, api_key: str, default_model: str = "gemini-4-hydrogen") -> None:
+    def __init__(self, api_key: str, default_model: str = "gemini-3.5-flash-lite") -> None:
         if not api_key or api_key == "your_gemini_api_key_here":
             raise LLMProviderError("未設定有效的 GEMINI_API_KEY，請先於 .env 填入或切換為 Ollama")
         self.default_model = default_model
@@ -103,6 +106,7 @@ class GeminiProvider(BaseLLMProvider):
         model_override: str | None = None,
     ) -> T:
         model = model_override or self.default_model
+        json_schema = schema.model_json_schema()
         try:
             interaction = await self.client.aio.interactions.create(
                 model=model,
@@ -112,15 +116,36 @@ class GeminiProvider(BaseLLMProvider):
                 response_format={
                     "type": "text",
                     "mime_type": "application/json",
-                    "schema": schema.model_json_schema(),
+                    "schema": json_schema,
                 },
                 store=False,
             )
             raw_text = interaction.output_text or ""
             json_str = extract_json_payload(raw_text)
             return schema.model_validate_json(json_str)
-        except Exception as exc:
-            raise LLMProviderError(f"Gemini ({model}) 結構化輸出失敗：{exc}") from exc
+        except Exception as first_exc:
+            # 部分開放模型（如 Gemma 4）可能對嚴格 response_format 或 system_instruction 有限制，自動降級為 Prompt 約束 JSON
+            if model.startswith("gemma-"):
+                try:
+                    fallback_input = (
+                        f"{system_prompt}\n\n{user_prompt}\n\n"
+                        "請只回傳合法的純 JSON 物件（不要任何多餘說明），嚴格符合以下 Schema：\n"
+                        f"{json.dumps(json_schema, ensure_ascii=False)}"
+                    )
+                    interaction = await self.client.aio.interactions.create(
+                        model=model,
+                        input=fallback_input,
+                        generation_config={"temperature": temperature},
+                        store=False,
+                    )
+                    raw_text = interaction.output_text or ""
+                    json_str = extract_json_payload(raw_text)
+                    return schema.model_validate_json(json_str)
+                except Exception as fallback_exc:
+                    raise LLMProviderError(
+                        f"Gemini/Gemma ({model}) 結構化輸出失敗：{fallback_exc}"
+                    ) from fallback_exc
+            raise LLMProviderError(f"Gemini ({model}) 結構化輸出失敗：{first_exc}") from first_exc
 
     async def generate_text(
         self,

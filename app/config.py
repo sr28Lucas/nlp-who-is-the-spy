@@ -28,10 +28,10 @@ class Settings(BaseSettings):
     llm_provider: Literal["gemini", "ollama"] = "ollama"
     analyzer_provider: Literal["gemini", "ollama"] = "ollama"
 
-    # Google Gemini API（使用最新 Interactions API 模型）
+    # Google Gemini API（預設使用免費額度最寬裕的 3.5 / 3.1 Flash-Lite）
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-4-hydrogen"
-    gemini_analyzer_model: str = "gemini-3.5-flash-lite"
+    gemini_model: str = "gemini-3.5-flash-lite"
+    gemini_analyzer_model: str = "gemini-3.1-flash-lite"
 
     # Ollama 本地模型（num_ctx=4096 足夠 6 人 5 輪對局且避免吃爆 VRAM）
     ollama_base_url: str = "http://localhost:11434"
