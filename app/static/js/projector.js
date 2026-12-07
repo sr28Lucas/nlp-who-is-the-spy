@@ -9,7 +9,7 @@ import {
 const rootEl = document.querySelector("[data-room-code]");
 const roomCode = rootEl.dataset.roomCode;
 const initialToken = rootEl.dataset.initialToken || "";
-const savedSession = loadSession(roomCode) || {};
+const savedSession = loadSession(roomCode, "host") || loadSession(roomCode) || {};
 const projectorToken = initialToken || savedSession.projector_token || savedSession.host_token || "";
 
 const els = {

@@ -40,15 +40,25 @@ uv run uvicorn app.main:app --host 0.0.0.0 --port 8000
 
 > **Windows 瀏覽器注意**：雖然伺服器監聽 `0.0.0.0:8000` 以接受區網手機連線，但**本機瀏覽器請開啟 `http://127.0.0.1:8000`**（不可直接連 `0.0.0.0:8000`）。啟動時系統會自動背景預熱 Ollama 模型（`num_ctx=4096`、`keep_alive=30m`）。
 
-## 現場 Demo 對外連線方案
+## 現場 Demo 一鍵啟動與反代（推薦）
 
-1. **Cloudflare Quick Tunnel（推薦）**：
-   ```bash
-   cloudflared tunnel --url http://localhost:8000
-   ```
-   將產生的 `https://xxxx.trycloudflare.com` 貼入主控台的「對外網址」欄位即可即時重繪 QR Code。
-2. **離線熱點備援**：
-   將 `.env` 設為 `OFFLINE_MODE=true`、`LLM_PROVIDER=ollama`、`ANALYZER_PROVIDER=ollama`，手機與筆電連上同一 Wi-Fi 熱點並使用區網 IP 連線。
+直接雙擊專案根目錄的 [`start_demo.bat`](start_demo.bat)，或在 PowerShell 執行：
+
+```powershell
+# 模式 1：自動啟動 Cloudflare Quick Tunnel + 伺服器（自動把公開 HTTPS 網址寫進 QR Code）
+.\scripts\start_demo.ps1 -Tunnel cloudflare
+
+# 模式 2：純本機 / 區網熱點模式（不開反代）
+.\scripts\start_demo.ps1 -Tunnel none
+
+# 模式 3：100% 離線備援模式（強制使用本地靜態資源 + Ollama）
+.\scripts\start_demo.ps1 -Tunnel none -Offline
+
+# 模式 4：改用 ngrok 反代
+.\scripts\start_demo.ps1 -Tunnel ngrok
+```
+
+> 腳本會自動在 `PATH`、`tools/`、專案根目錄與上層資料夾尋找 `cloudflared-windows-amd64.exe` / `cloudflared.exe` / `ngrok.exe`（皆已加入 `.gitignore`，不會誤推上 GitHub）。
 
 ## 專案文件
 

@@ -7,7 +7,7 @@ import {
 
 const rootEl = document.querySelector("[data-room-code]");
 const roomCode = rootEl.dataset.roomCode;
-const session = loadSession(roomCode);
+const session = loadSession(roomCode, "spectator");
 
 if (!session || session.role !== "spectator" || !session.session_token) {
   window.location.href = `/?room=${roomCode}`;

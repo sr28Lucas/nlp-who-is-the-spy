@@ -4,14 +4,20 @@ const SESSION_KEY_PREFIX = "undercover_session_";
 
 export function saveSession(roomCode, data) {
   const code = String(roomCode).toUpperCase();
+  const role = data?.role || "default";
   const payload = { ...data, room_code: code, saved_at: Date.now() };
+  localStorage.setItem(`${SESSION_KEY_PREFIX}${code}_${role}`, JSON.stringify(payload));
   localStorage.setItem(`${SESSION_KEY_PREFIX}${code}`, JSON.stringify(payload));
   localStorage.setItem("undercover_last_session", JSON.stringify(payload));
 }
 
-export function loadSession(roomCode) {
+export function loadSession(roomCode, preferredRole = null) {
   const code = String(roomCode).toUpperCase();
   try {
+    if (preferredRole) {
+      const scoped = localStorage.getItem(`${SESSION_KEY_PREFIX}${code}_${preferredRole}`);
+      if (scoped) return JSON.parse(scoped);
+    }
     const raw = localStorage.getItem(`${SESSION_KEY_PREFIX}${code}`);
     return raw ? JSON.parse(raw) : null;
   } catch {

@@ -30,6 +30,11 @@ data/batch_results*.csv
 data/batch_results*.json
 data/exports/*.json
 
+# Local binary tools (cloudflared / ngrok)
+tools/
+*.exe
+*.zip
+
 # IDE & OS files
 .vscode/
 .idea/

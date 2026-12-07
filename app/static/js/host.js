@@ -11,7 +11,7 @@ const rootEl = document.querySelector("[data-room-code]");
 const roomCode = rootEl.dataset.roomCode;
 const initialToken = rootEl.dataset.initialToken || "";
 
-let session = loadSession(roomCode) || {};
+let session = loadSession(roomCode, "host") || {};
 if (initialToken) {
   session = { ...session, role: "host", host_token: initialToken };
   saveSession(roomCode, session);
