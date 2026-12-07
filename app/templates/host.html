@@ -1,0 +1,200 @@
+{% extends "base.html" %}
+{% block title %}主持人主控台 · 房間 {{ room_code }}{% endblock %}
+
+{% block body_class %}bg-slate-950 text-slate-100 min-h-screen{% endblock %}
+
+{% block content %}
+<div
+  class="max-w-7xl mx-auto p-4 md:p-6 space-y-5"
+  data-room-code="{{ room_code }}"
+  data-initial-token="{{ initial_token }}"
+>
+  <!-- 頂部工具列 -->
+  <header class="rounded-3xl bg-slate-900 border border-slate-800 px-5 py-4 flex flex-wrap items-center justify-between gap-4">
+    <div class="flex items-center gap-3">
+      <span id="connDot" class="w-3 h-3 rounded-full bg-amber-400"></span>
+      <div>
+        <div class="flex items-center gap-2">
+          <h1 class="text-xl font-black text-white">主持人主控台（上帝視角）</h1>
+          <span class="px-3 py-0.5 rounded-full bg-sky-500/20 border border-sky-400/40 text-sky-300 font-black tracking-widest text-sm">{{ room_code }}</span>
+          <span id="phaseBadge" class="px-2.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 text-xs font-bold">準備大廳</span>
+          <span id="countdownBadge" class="hidden px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-mono text-xs font-bold"></span>
+        </div>
+        <div id="wordPairBanner" class="text-xs text-slate-400 mt-1">尚未開局，請先調整設定後開始遊戲</div>
+      </div>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-2">
+      <button id="copyJoinBtn" type="button" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold">
+        複製加入連結
+      </button>
+      <button id="openProjectorBtn" type="button" class="px-4 py-2 rounded-xl bg-gradient-to-r from-indigo-500 to-fuchsia-500 hover:from-indigo-400 hover:to-fuchsia-400 text-white text-xs font-black shadow">
+        開啟投影大螢幕 ↗
+      </button>
+    </div>
+  </header>
+
+  <div id="toastBar" class="hidden px-4 py-2.5 rounded-2xl border text-sm font-semibold"></div>
+
+  <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+    <!-- 左欄：QR + 設定 + 救場控制 (5 欄) -->
+    <div class="lg:col-span-5 space-y-5">
+      <!-- Demo 流程與救場中控 -->
+      <section class="rounded-3xl bg-slate-900 border border-slate-800 p-5 space-y-3">
+        <h2 class="text-sm font-black text-amber-300 uppercase tracking-wider">流程與 Demo 救場中控</h2>
+        <div class="grid grid-cols-2 gap-2.5">
+          <button data-action="START" class="host-action-btn col-span-2 py-3 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-black text-base">
+            開始遊戲 / 發牌
+          </button>
+          <button data-action="SKIP_SPEAKER" class="host-action-btn py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold">
+            跳過目前發言者
+          </button>
+          <button data-action="RETRY_AI" class="host-action-btn py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-sky-300 text-xs font-bold">
+            重試 AI 發言
+          </button>
+          <button data-action="FORCE_VOTE" class="host-action-btn py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 text-xs font-bold">
+            強制結算投票
+          </button>
+          <button data-action="ADVANCE_PHASE" class="host-action-btn py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold">
+            立即進入下一步
+          </button>
+          <button data-action="FAIL_GUESS_WORD" class="host-action-btn py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-rose-300 text-xs font-bold">
+            判定翻盤失敗
+          </button>
+          <button data-action="START_GUESS_AI" class="host-action-btn py-2.5 px-3 rounded-xl bg-fuchsia-600/30 hover:bg-fuchsia-600/50 border border-fuchsia-500/40 text-fuchsia-200 text-xs font-bold">
+            進入全班猜 AI
+          </button>
+          <button data-action="REVEAL" class="host-action-btn py-2.5 px-3 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-black">
+            揭曉答案與復盤
+          </button>
+          <button data-action="RESTART" class="host-action-btn py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-rose-500/30 border border-slate-700 text-slate-200 text-xs font-bold">
+            再開一局（留人）
+          </button>
+        </div>
+      </section>
+
+      <!-- 房間參數與模型切換設定 -->
+      <section class="rounded-3xl bg-slate-900 border border-slate-800 p-5 space-y-4">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-black text-sky-300 uppercase tracking-wider">房間與 AI 模型設定</h2>
+          <span class="text-[11px] text-slate-400">大廳階段可修改</span>
+        </div>
+
+        <form id="configForm" class="space-y-3.5 text-xs">
+          <div class="grid grid-cols-3 gap-2.5">
+            <div>
+              <label class="block text-slate-400 mb-1">總玩家數</label>
+              <input id="cfgTotalPlayers" type="number" min="3" max="12" value="6" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white font-bold" />
+            </div>
+            <div>
+              <label class="block text-slate-400 mb-1">AI 數量</label>
+              <input id="cfgAiCount" type="number" min="0" max="12" value="2" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white font-bold" />
+            </div>
+            <div>
+              <label class="block text-slate-400 mb-1">臥底數量</label>
+              <input id="cfgUndercoverCount" type="number" min="1" max="4" value="1" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white font-bold" />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2.5">
+            <div>
+              <label class="block text-slate-400 mb-1">陣營分配模式</label>
+              <select id="cfgCampMode" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white">
+                <option value="random">模式 A：完全隨機</option>
+                <option value="guarantee_ai_undercover">模式 B：保證 AI 含臥底（Demo 推）</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-slate-400 mb-1">發言限時（秒）</label>
+              <input id="cfgSpeakTimeout" type="number" min="10" max="180" value="45" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
+            </div>
+          </div>
+
+          <!-- AI 說謊積極度性格滑桿 -->
+          <div class="rounded-2xl bg-slate-950/80 border border-slate-800 p-3 space-y-1.5">
+            <div class="flex items-center justify-between">
+              <label class="text-slate-300 font-bold">AI 說謊積極度（性格滑桿）</label>
+              <span id="deceptionLabel" class="text-fuchsia-300 font-black">55% · 平衡偽裝型</span>
+            </div>
+            <input id="cfgDeception" type="range" min="0" max="100" value="55" class="w-full accent-fuchsia-500" />
+          </div>
+
+          <!-- 詞庫選擇 / 自訂詞 -->
+          <div>
+            <label class="block text-slate-400 mb-1">詞彙組（30 組內建或留空隨機）</label>
+            <select id="cfgWordPair" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white">
+              <option value="">隨機抽取內建詞庫</option>
+            </select>
+          </div>
+          <div class="grid grid-cols-2 gap-2.5">
+            <input id="cfgCustomCiv" type="text" placeholder="自訂平民詞（選填）" class="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
+            <input id="cfgCustomSpy" type="text" placeholder="自訂臥底詞（選填）" class="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
+          </div>
+
+          <!-- LLM 模型即時切換（省 Gemini 免費額度） -->
+          <div class="rounded-2xl bg-slate-950/80 border border-slate-800 p-3 space-y-2.5">
+            <div class="text-sky-300 font-bold">LLM 後端即時切換（省額度／離線備援）</div>
+            <div>
+              <label class="block text-slate-400 mb-1">AI 玩家主力模型</label>
+              <select id="cfgPlayerModel" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white"></select>
+            </div>
+            <div>
+              <label class="block text-slate-400 mb-1">探測器與賽後分析模型</label>
+              <select id="cfgAnalyzerModel" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white"></select>
+            </div>
+          </div>
+
+          <label class="flex items-center gap-2 text-slate-300 cursor-pointer">
+            <input id="cfgGuessWord" type="checkbox" checked class="rounded accent-sky-500" />
+            <span>開啟臥底出局猜詞翻盤功能</span>
+          </label>
+
+          <button type="submit" class="w-full py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-black text-sm">
+            套用房間設定
+          </button>
+        </form>
+      </section>
+
+      <!-- QR Code 與 Tunnel 對外網址更新 -->
+      <section class="rounded-3xl bg-slate-900 border border-slate-800 p-5 space-y-3">
+        <h2 class="text-sm font-black text-slate-300 uppercase tracking-wider">掃碼加入 QR Code</h2>
+        <div class="flex items-center gap-4">
+          <img id="qrImg" alt="Join QR Code" class="w-28 h-28 rounded-2xl bg-white p-1.5 shrink-0" />
+          <div class="space-y-2 flex-1 min-w-0">
+            <div id="joinUrlText" class="text-xs text-sky-300 break-all font-mono">載入中...</div>
+            <div class="flex gap-1.5">
+              <input id="publicUrlInput" type="url" placeholder="貼上 cloudflared 網址更新 QR" class="flex-1 min-w-0 px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white" />
+              <button id="updateQrBtn" type="button" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold shrink-0">更新</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- 右欄：上帝視角玩家表 + AI 內心監控與發言流 (7 欄) -->
+    <div class="lg:col-span-7 space-y-5">
+      <!-- 玩家上帝視角名單 -->
+      <section class="rounded-3xl bg-slate-900 border border-slate-800 p-5 space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-black text-fuchsia-300 uppercase tracking-wider">場上玩家上帝視角</h2>
+          <span id="rosterSummary" class="text-xs text-slate-400"></span>
+        </div>
+        <div id="hostPlayersGrid" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5"></div>
+      </section>
+
+      <!-- 即時發言與 AI 內心獨白監控 -->
+      <section class="rounded-3xl bg-slate-900 border border-slate-800 p-5 space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-black text-emerald-300 uppercase tracking-wider">即時發言、AI 思考鏈與說謊分數</h2>
+          <span id="guessProgressBadge" class="text-xs text-slate-400"></span>
+        </div>
+        <div id="liveFeed" class="space-y-3 max-h-[540px] overflow-y-auto pr-1"></div>
+      </section>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script type="module" src="/static/js/host.js"></script>
+{% endblock %}

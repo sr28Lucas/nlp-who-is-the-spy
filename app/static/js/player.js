@@ -1,0 +1,438 @@
+import {
+  GameWSClient,
+  PHASE_LABELS,
+  escapeHtml,
+  loadSession,
+  normalizeWord,
+  remainingSeconds,
+} from "/static/js/ws-client.js";
+
+const rootEl = document.querySelector("[data-room-code]");
+const roomCode = rootEl.dataset.roomCode;
+const session = loadSession(roomCode);
+
+if (!session || session.role !== "player" || !session.session_token) {
+  window.location.href = `/?room=${roomCode}`;
+}
+
+const els = {
+  connDot: document.getElementById("connDot"),
+  roundBadge: document.getElementById("roundBadge"),
+  myNicknameBar: document.getElementById("myNicknameBar"),
+  wordCardBtn: document.getElementById("wordCardBtn"),
+  myWordText: document.getElementById("myWordText"),
+  toastBar: document.getElementById("toastBar"),
+  statusBanner: document.getElementById("statusBanner"),
+  statusText: document.getElementById("statusText"),
+  countdownBadge: document.getElementById("countdownBadge"),
+  mainScroll: document.getElementById("mainScroll"),
+  lobbyView: document.getElementById("lobbyView"),
+  lobbySubtext: document.getElementById("lobbySubtext"),
+  lobbyPlayersGrid: document.getElementById("lobbyPlayersGrid"),
+  gameView: document.getElementById("gameView"),
+  playerChips: document.getElementById("playerChips"),
+  speechTimeline: document.getElementById("speechTimeline"),
+  typingBanner: document.getElementById("typingBanner"),
+  typingText: document.getElementById("typingText"),
+  roundResultCard: document.getElementById("roundResultCard"),
+  guessAiView: document.getElementById("guessAiView"),
+  winnerBannerGuessAi: document.getElementById("winnerBannerGuessAi"),
+  guessAiHint: document.getElementById("guessAiHint"),
+  guessAiCards: document.getElementById("guessAiCards"),
+  submitAiGuessBtn: document.getElementById("submitAiGuessBtn"),
+  revealView: document.getElementById("revealView"),
+  revealSummaryCard: document.getElementById("revealSummaryCard"),
+  revealPlayersList: document.getElementById("revealPlayersList"),
+  speechForm: document.getElementById("speechForm"),
+  speechInput: document.getElementById("speechInput"),
+  speechSendBtn: document.getElementById("speechSendBtn"),
+  wordWarning: document.getElementById("wordWarning"),
+  voteDock: document.getElementById("voteDock"),
+  voteDockTitle: document.getElementById("voteDockTitle"),
+  voteButtonsGrid: document.getElementById("voteButtonsGrid"),
+  waitingDock: document.getElementById("waitingDock"),
+  guessWordModal: document.getElementById("guessWordModal"),
+  guessWordForm: document.getElementById("guessWordForm"),
+  guessWordInput: document.getElementById("guessWordInput"),
+  guessWordTimer: document.getElementById("guessWordTimer"),
+};
+
+let state = null;
+let myWord = null;
+let wordBlurred = false;
+let selectedAiIds = new Set();
+let toastTimer = null;
+let typingClearTimer = null;
+
+function showToast(msg, isError = true) {
+  els.toastBar.textContent = msg;
+  els.toastBar.className = isError
+    ? "shrink-0 mx-4 mt-2 px-3.5 py-2 rounded-xl bg-rose-500/20 border border-rose-500/40 text-rose-200 text-xs font-semibold"
+    : "shrink-0 mx-4 mt-2 px-3.5 py-2 rounded-xl bg-emerald-500/20 border border-emerald-500/40 text-emerald-200 text-xs font-semibold";
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => els.toastBar.classList.add("hidden"), 4000);
+}
+
+els.wordCardBtn.addEventListener("click", () => {
+  wordBlurred = !wordBlurred;
+  els.myWordText.classList.toggle("word-blurred", wordBlurred);
+});
+
+function checkOwnWordClientSide() {
+  const val = els.speechInput.value.trim();
+  const forbidden = myWord && normalizeWord(myWord) && normalizeWord(val).includes(normalizeWord(myWord));
+  els.wordWarning.classList.toggle("hidden", !forbidden);
+  const canSend =
+    Boolean(val) &&
+    !forbidden &&
+    state &&
+    (state.phase === "SPEAKING" || state.phase === "TIE_BREAKING") &&
+    state.current_speaker_id === session.player_id;
+  els.speechSendBtn.disabled = !canSend;
+}
+
+els.speechInput.addEventListener("input", checkOwnWordClientSide);
+
+function findPlayerName(pid) {
+  const p = state?.players?.find((x) => x.id === pid);
+  return p ? p.nickname : pid;
+}
+
+function render() {
+  if (!state) return;
+  const me = state.me || {};
+  if (me.my_word) myWord = me.my_word;
+
+  els.myNicknameBar.textContent = `${me.nickname || session.nickname}${me.is_alive === false ? "（已出局）" : ""}`;
+  els.myWordText.textContent = myWord || "等待發牌";
+  els.myWordText.classList.toggle("word-blurred", wordBlurred);
+
+  const phaseText = PHASE_LABELS[state.phase] || state.phase;
+  els.roundBadge.textContent = state.round_num > 0 ? `第 ${state.round_num} 輪 · ${phaseText}` : phaseText;
+
+  // 切換主視圖
+  els.lobbyView.classList.toggle("hidden", state.phase !== "LOBBY");
+  const inGame = ["ASSIGNING", "SPEAKING", "VOTING", "TIE_BREAKING", "ROUND_RESULT", "GUESS_WORD"].includes(state.phase);
+  els.gameView.classList.toggle("hidden", !inGame);
+  els.guessAiView.classList.toggle("hidden", state.phase !== "POST_GAME_GUESS_AI");
+  els.revealView.classList.toggle("hidden", state.phase !== "ANALYSIS_REVEAL");
+
+  // 狀態橫幅
+  if (inGame) {
+    els.statusBanner.classList.remove("hidden");
+    if (state.phase === "ASSIGNING") {
+      els.statusText.textContent = "詞彙已發放！請先看右上角你的詞彙";
+    } else if (state.phase === "SPEAKING" || state.phase === "TIE_BREAKING") {
+      const spName = findPlayerName(state.current_speaker_id);
+      const isMe = state.current_speaker_id === session.player_id;
+      const pkPrefix = state.phase === "TIE_BREAKING" ? "【平票 PK】" : "";
+      els.statusText.textContent = isMe ? `${pkPrefix}輪到你發言了！` : `${pkPrefix}等待 ${spName} 發言中...`;
+    } else if (state.phase === "VOTING") {
+      els.statusText.textContent = state.is_tie_break_vote ? "平票重投！請在平票候選人中選出臥底" : "發言結束！請投票選出最可疑的臥底";
+    } else if (state.phase === "ROUND_RESULT") {
+      els.statusText.textContent = "本輪投票結果揭曉";
+    } else if (state.phase === "GUESS_WORD") {
+      const gName = findPlayerName(state.guessing_player_id);
+      els.statusText.textContent = `最後一名臥底（${gName}）正在嘗試猜詞翻盤...`;
+    }
+  } else {
+    els.statusBanner.classList.add("hidden");
+  }
+
+  // 1. LOBBY
+  if (state.phase === "LOBBY") {
+    els.lobbySubtext.textContent = `場上席次 ${state.players.length} / ${state.config_public.total_players} 人｜觀眾 ${state.spectator_count} 人`;
+    els.lobbyPlayersGrid.innerHTML = state.players
+      .map(
+        (p) => `
+        <div class="rounded-2xl bg-slate-900 border ${p.id === session.player_id ? "border-sky-400 bg-sky-500/10" : "border-slate-800"} p-3 flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-indigo-500/30 text-indigo-200 font-black flex items-center justify-center text-sm">
+            ${escapeHtml(p.nickname.slice(0, 1))}
+          </div>
+          <div class="min-w-0">
+            <div class="font-bold text-sm truncate">${escapeHtml(p.nickname)}${p.id === session.player_id ? " (你)" : ""}</div>
+            <div class="text-[11px] ${p.connected ? "text-emerald-400" : "text-slate-500"}">${p.connected ? "已就緒" : "離線"}</div>
+          </div>
+        </div>`
+      )
+      .join("");
+  }
+
+  // 2. GAME VIEW
+  if (inGame) {
+    els.playerChips.innerHTML = state.players
+      .map((p) => {
+        const isCurrent = p.id === state.current_speaker_id;
+        const isMe = p.id === session.player_id;
+        const cls = !p.is_alive
+          ? "bg-slate-900/50 border-slate-800 text-slate-500 line-through"
+          : isCurrent
+            ? "bg-sky-500/20 border-sky-400 text-sky-200 speaker-highlight"
+            : isMe
+              ? "bg-indigo-500/20 border-indigo-400/60 text-indigo-200"
+              : "bg-slate-900 border-slate-800 text-slate-300";
+        return `<span class="px-2.5 py-1 rounded-full border text-xs font-bold ${cls}">
+          ${escapeHtml(p.nickname)}${p.has_voted && state.phase === "VOTING" ? " ✓" : ""}
+        </span>`;
+      })
+      .join("");
+
+    // 依回合渲染發言時間軸
+    if (!state.speeches.length) {
+      els.speechTimeline.innerHTML = `<div class="text-center text-xs text-slate-500 py-8">等待第一位玩家發言...</div>`;
+    } else {
+      let lastRound = null;
+      const html = [];
+      for (const sp of state.speeches) {
+        if (sp.round_num !== lastRound) {
+          lastRound = sp.round_num;
+          html.push(`<div class="text-center text-[11px] font-bold text-slate-500 py-1">— 第 ${sp.round_num} 輪 —</div>`);
+        }
+        const isMe = sp.player_id === session.player_id;
+        html.push(`
+          <div class="rounded-2xl p-3 border ${isMe ? "bg-indigo-600/20 border-indigo-400/50 ml-6" : "bg-slate-900 border-slate-800 mr-6"}">
+            <div class="flex items-center justify-between text-[11px] mb-1">
+              <span class="font-bold ${isMe ? "text-indigo-300" : "text-sky-300"}">
+                ${escapeHtml(sp.nickname)}${isMe ? " (你)" : ""}${sp.is_tie_break ? " · PK" : ""}
+              </span>
+            </div>
+            <div class="text-sm text-white leading-relaxed">${escapeHtml(sp.content)}</div>
+          </div>
+        `);
+      }
+      els.speechTimeline.innerHTML = html.join("");
+      els.mainScroll.scrollTop = els.mainScroll.scrollHeight;
+    }
+
+    // 本輪投票結果卡片
+    if (state.phase === "ROUND_RESULT" && state.last_round_result) {
+      const rr = state.last_round_result;
+      els.roundResultCard.classList.remove("hidden");
+      if (rr.eliminated_player_id) {
+        const spyBadge = rr.eliminated_is_undercover
+          ? `<span class="text-rose-300 font-black">是臥底！</span>`
+          : `<span class="text-sky-300 font-black">不是臥底（是平民）</span>`;
+        els.roundResultCard.innerHTML = `
+          <div class="text-base font-black text-white">出局玩家：${escapeHtml(rr.eliminated_nickname)}</div>
+          <div class="text-sm text-slate-300">身分揭曉：${spyBadge}</div>
+        `;
+      } else {
+        els.roundResultCard.innerHTML = `
+          <div class="text-base font-black text-amber-300">${escapeHtml(rr.no_elimination_reason || "本輪無人出局")}</div>
+        `;
+      }
+    } else {
+      els.roundResultCard.classList.add("hidden");
+    }
+  }
+
+  // 3. 底部操作區切換
+  const isMySpeakTurn =
+    (state.phase === "SPEAKING" || state.phase === "TIE_BREAKING") &&
+    state.current_speaker_id === session.player_id &&
+    me.is_alive;
+
+  els.speechForm.classList.toggle("hidden", !isMySpeakTurn);
+  const showVote = state.phase === "VOTING" && me.is_alive && !me.has_voted;
+  els.voteDock.classList.toggle("hidden", !showVote);
+  els.waitingDock.classList.toggle("hidden", isMySpeakTurn || showVote);
+
+  if (isMySpeakTurn) {
+    checkOwnWordClientSide();
+    if (document.activeElement !== els.speechInput) {
+      els.speechInput.focus();
+    }
+  } else if (showVote) {
+    const validTargets = me.valid_vote_targets || [];
+    els.voteDockTitle.textContent = state.is_tie_break_vote
+      ? "平票重投：只能投給平票候選人"
+      : "投票階段：點選你最懷疑的臥底";
+    els.voteButtonsGrid.innerHTML = validTargets
+      .map(
+        (pid) => `
+        <button type="button" data-vote-id="${escapeHtml(pid)}" class="vote-target-btn py-3 px-3 rounded-2xl bg-slate-800 hover:bg-rose-500/20 border border-slate-700 hover:border-rose-400 text-white font-bold text-sm active:scale-95 transition">
+          投給 ${escapeHtml(findPlayerName(pid))}
+        </button>`
+      )
+      .join("");
+    els.voteButtonsGrid.querySelectorAll(".vote-target-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        wsClient.send("SUBMIT_VOTE", { target_id: btn.dataset.voteId });
+      });
+    });
+  } else {
+    if (state.phase === "VOTING" && me.has_voted) {
+      els.waitingDock.textContent = "已完成投票，等待其他存活玩家...";
+    } else if (me.is_alive === false && inGame) {
+      els.waitingDock.textContent = "你已出局，可持續觀戰等待賽後猜 AI！";
+    } else if (state.phase === "SPEAKING" || state.phase === "TIE_BREAKING") {
+      els.waitingDock.textContent = `等待 ${findPlayerName(state.current_speaker_id)} 發言中...`;
+    } else {
+      els.waitingDock.textContent = PHASE_LABELS[state.phase] || "等待中...";
+    }
+  }
+
+  // 4. 猜詞翻盤彈窗（僅剛出局臥底可見）
+  const showGuessModal =
+    state.phase === "GUESS_WORD" && state.guessing_player_id === session.player_id;
+  els.guessWordModal.classList.toggle("hidden", !showGuessModal);
+
+  // 5. 賽後猜 AI 視圖
+  if (state.phase === "POST_GAME_GUESS_AI") {
+    const winnerText = state.winner === "CIVILIAN_WIN" ? "平民陣營獲勝！" : "臥底陣營獲勝！";
+    els.winnerBannerGuessAi.textContent = `勝負已分：${winnerText}`;
+    const aiNeed = state.ai_count || 0;
+    els.guessAiHint.textContent = me.has_submitted_ai_guess
+      ? "你已完成投票！請看大螢幕等待主持人揭曉答案"
+      : `請選出你認為是 AI 的 ${aiNeed} 位玩家（已選 ${selectedAiIds.size} / ${aiNeed}）`;
+
+    els.guessAiCards.innerHTML = state.players
+      .filter((p) => p.id !== session.player_id)
+      .map((p) => {
+        const picked = selectedAiIds.has(p.id);
+        return `
+          <button type="button" data-ai-id="${escapeHtml(p.id)}" ${me.has_submitted_ai_guess ? "disabled" : ""} class="ai-pick-btn p-3.5 rounded-2xl border-2 text-left transition ${picked ? "border-fuchsia-400 bg-fuchsia-500/20 text-white" : "border-slate-800 bg-slate-900 text-slate-300"}">
+            <div class="font-bold text-sm">${escapeHtml(p.nickname)}</div>
+            <div class="text-[11px] mt-0.5 ${picked ? "text-fuchsia-300" : "text-slate-500"}">${picked ? "已勾選為 AI" : "點擊選擇"}</div>
+          </button>`;
+      })
+      .join("");
+
+    els.guessAiCards.querySelectorAll(".ai-pick-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const pid = btn.dataset.aiId;
+        if (selectedAiIds.has(pid)) {
+          selectedAiIds.delete(pid);
+        } else if (selectedAiIds.size < Math.max(1, aiNeed)) {
+          selectedAiIds.add(pid);
+        }
+        render();
+      });
+    });
+
+    els.submitAiGuessBtn.disabled = me.has_submitted_ai_guess || (aiNeed > 0 && selectedAiIds.size === 0);
+    els.submitAiGuessBtn.textContent = me.has_submitted_ai_guess ? "已送出投票，等待揭曉..." : "送出我的猜測";
+  }
+
+  // 6. 賽後揭曉視圖
+  if (state.phase === "ANALYSIS_REVEAL" && state.reveal) {
+    const rev = state.reveal;
+    const myRes = rev.turing_stats?.voter_results?.find((v) => v.guesser_id === session.player_id);
+    const scoreLine = myRes
+      ? `<div class="text-lg font-black text-emerald-300">你猜中了 ${myRes.correct_count} / ${rev.turing_stats.ai_count} 位 AI！</div>`
+      : "";
+    const wordsLine = rev.word_pair
+      ? `平民詞「${escapeHtml(rev.word_pair.civilian)}」 vs 臥底詞「${escapeHtml(rev.word_pair.undercover)}」`
+      : "";
+    els.revealSummaryCard.innerHTML = `
+      <div class="text-xs font-bold text-sky-300">${rev.winner === "CIVILIAN_WIN" ? "平民獲勝" : "臥底獲勝"}</div>
+      <div class="text-base font-bold text-white">${wordsLine}</div>
+      ${scoreLine}
+    `;
+    els.revealPlayersList.innerHTML = rev.players
+      .map(
+        (p) => `
+        <div class="rounded-2xl p-3 border ${p.is_ai ? "bg-fuchsia-500/15 border-fuchsia-400/50" : "bg-slate-900 border-slate-800"} flex items-center justify-between">
+          <div>
+            <span class="font-bold text-sm text-white">${escapeHtml(p.nickname)}</span>
+            <span class="ml-2 text-xs text-slate-400">${escapeHtml(p.word || "")}</span>
+          </div>
+          <div class="flex gap-1.5 text-xs font-bold">
+            <span class="px-2 py-0.5 rounded-full ${p.is_ai ? "bg-fuchsia-500/30 text-fuchsia-200" : "bg-slate-800 text-slate-300"}">${p.is_ai ? "AI" : "真人"}</span>
+            <span class="px-2 py-0.5 rounded-full ${p.role === "undercover" ? "bg-rose-500/30 text-rose-200" : "bg-sky-500/20 text-sky-200"}">${p.role === "undercover" ? "臥底" : "平民"}</span>
+          </div>
+        </div>`
+      )
+      .join("");
+  }
+}
+
+els.speechForm.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const content = els.speechInput.value.trim();
+  if (!content) return;
+  wsClient.send("SUBMIT_SPEECH", { content });
+  els.speechInput.value = "";
+  checkOwnWordClientSide();
+});
+
+els.guessWordForm.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const guess = els.guessWordInput.value.trim();
+  if (!guess) return;
+  wsClient.send("SUBMIT_GUESS_WORD", { guess });
+  els.guessWordInput.value = "";
+});
+
+els.submitAiGuessBtn.addEventListener("click", () => {
+  wsClient.send("SUBMIT_AI_GUESS", {
+    suspected_ai_ids: Array.from(selectedAiIds),
+    is_final: true,
+  });
+});
+
+// 每秒更新倒數計時器
+setInterval(() => {
+  if (!state || !state.deadline_ts) {
+    els.countdownBadge.classList.add("hidden");
+    return;
+  }
+  const sec = remainingSeconds(state.deadline_ts);
+  if (sec === null) {
+    els.countdownBadge.classList.add("hidden");
+    return;
+  }
+  els.countdownBadge.textContent = `${sec}s`;
+  els.countdownBadge.classList.remove("hidden");
+  if (state.phase === "GUESS_WORD") {
+    els.guessWordTimer.textContent = `${sec}s`;
+  }
+}, 500);
+
+const wsClient = new GameWSClient({
+  roomCode,
+  token: session?.session_token || "",
+  clientType: "player",
+  onStatusChange(status, reason) {
+    if (status === "connected") {
+      els.connDot.className = "w-2.5 h-2.5 rounded-full bg-emerald-400 shrink-0";
+    } else if (status === "rejected") {
+      els.connDot.className = "w-2.5 h-2.5 rounded-full bg-rose-500 shrink-0";
+      showToast(reason || "無法連入房間，請重新加入");
+    } else {
+      els.connDot.className = "w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse shrink-0";
+    }
+  },
+  onEvent(msg) {
+    if (msg.type === "FULL_STATE_SYNC") {
+      state = msg.payload;
+      if (state.phase === "LOBBY") {
+        myWord = null;
+        selectedAiIds.clear();
+      }
+      render();
+    } else if (msg.type === "YOUR_WORD") {
+      myWord = msg.payload.word;
+      render();
+    } else if (msg.type === "PLAYER_TYPING") {
+      els.typingText.textContent = `${msg.payload.nickname} 正在輸入中`;
+      els.typingBanner.classList.remove("hidden");
+      clearTimeout(typingClearTimer);
+      typingClearTimer = setTimeout(() => els.typingBanner.classList.add("hidden"), 10000);
+    } else if (msg.type === "SPEECH_ADDED") {
+      els.typingBanner.classList.add("hidden");
+    } else if (msg.type === "SPEECH_REJECTED") {
+      showToast(msg.payload.reason || "發言違規，請修改後重送");
+    } else if (msg.type === "REVEAL_DATA") {
+      if (state) {
+        state.phase = "ANALYSIS_REVEAL";
+        state.reveal = msg.payload;
+        render();
+      }
+    } else if (msg.type === "ERROR") {
+      showToast(msg.payload.message || "操作失敗");
+    }
+  },
+});
+
+wsClient.connect();

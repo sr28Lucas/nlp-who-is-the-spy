@@ -1,0 +1,388 @@
+import {
+  GameWSClient,
+  PHASE_LABELS,
+  escapeHtml,
+  loadSession,
+  remainingSeconds,
+} from "/static/js/ws-client.js";
+
+const rootEl = document.querySelector("[data-room-code]");
+const roomCode = rootEl.dataset.roomCode;
+const initialToken = rootEl.dataset.initialToken || "";
+const savedSession = loadSession(roomCode) || {};
+const projectorToken = initialToken || savedSession.projector_token || savedSession.host_token || "";
+
+const els = {
+  phaseBadge: document.getElementById("phaseBadge"),
+  spectatorBadge: document.getElementById("spectatorBadge"),
+  countdownBadge: document.getElementById("countdownBadge"),
+  lobbySection: document.getElementById("lobbySection"),
+  qrImg: document.getElementById("qrImg"),
+  joinUrlText: document.getElementById("joinUrlText"),
+  lobbyCount: document.getElementById("lobbyCount"),
+  lobbyPlayersGrid: document.getElementById("lobbyPlayersGrid"),
+  gameSection: document.getElementById("gameSection"),
+  gameStatusTitle: document.getElementById("gameStatusTitle"),
+  gameStatusSub: document.getElementById("gameStatusSub"),
+  gamePlayersList: document.getElementById("gamePlayersList"),
+  speechStream: document.getElementById("speechStream"),
+  typingBanner: document.getElementById("typingBanner"),
+  typingText: document.getElementById("typingText"),
+  roundResultBanner: document.getElementById("roundResultBanner"),
+  guessAiSection: document.getElementById("guessAiSection"),
+  guessAiWinnerBadge: document.getElementById("guessAiWinnerBadge"),
+  guessAiVoteCounter: document.getElementById("guessAiVoteCounter"),
+  revealSection: document.getElementById("revealSection"),
+  revealHeaderCard: document.getElementById("revealHeaderCard"),
+  revealIdentityRow: document.getElementById("revealIdentityRow"),
+  aiTabs: document.getElementById("aiTabs"),
+  aiThinkingTimeline: document.getElementById("aiThinkingTimeline"),
+  turingRateBadge: document.getElementById("turingRateBadge"),
+  lieLightsRow: document.getElementById("lieLightsRow"),
+  lieDetailBox: document.getElementById("lieDetailBox"),
+};
+
+let state = null;
+let selectedAiTabId = null;
+let turingChartInstance = null;
+
+async function fetchQr() {
+  try {
+    const resp = await fetch(`/api/rooms/${roomCode}/qr`);
+    if (!resp.ok) return;
+    const qr = await resp.json();
+    els.qrImg.src = qr.qr_base64;
+    els.joinUrlText.textContent = qr.join_url;
+  } catch {
+    // ignore
+  }
+}
+
+function findName(pid) {
+  const p = state?.players?.find((x) => x.id === pid);
+  return p ? p.nickname : pid;
+}
+
+function renderReveal(rev) {
+  const winnerText = rev.winner === "CIVILIAN_WIN" ? "平民陣營獲勝！" : "臥底陣營獲勝！";
+  const wordsHtml = rev.word_pair
+    ? `平民詞「<span class="text-sky-300">${escapeHtml(rev.word_pair.civilian)}</span>」 vs 臥底詞「<span class="text-rose-300">${escapeHtml(rev.word_pair.undercover)}</span>」`
+    : "";
+  const summaryHtml = rev.post_game_summary
+    ? `<div class="text-base text-slate-200 max-w-2xl">${escapeHtml(rev.post_game_summary.overview)}</div>
+       <div class="text-sm text-amber-300 font-bold mt-1">MVP：${escapeHtml(rev.post_game_summary.mvp_nickname)} — ${escapeHtml(rev.post_game_summary.mvp_reason)}</div>`
+    : "";
+
+  els.revealHeaderCard.innerHTML = `
+    <div class="space-y-1">
+      <div class="text-3xl font-black text-white">${winnerText}</div>
+      <div class="text-xl font-bold text-slate-200">${wordsHtml}</div>
+    </div>
+    <div>${summaryHtml}</div>
+  `;
+
+  // 1. 身分翻牌列
+  els.revealIdentityRow.innerHTML = rev.players
+    .map((p) => {
+      const cardCls = p.is_ai
+        ? "bg-fuchsia-500/20 border-fuchsia-400 shadow-lg shadow-fuchsia-500/15"
+        : "bg-slate-900 border-slate-700";
+      return `
+        <div class="reveal-pop rounded-2xl border-2 ${cardCls} p-4 text-center space-y-2">
+          <div class="text-xl font-black text-white truncate">${escapeHtml(p.nickname)}</div>
+          <div class="inline-block px-3 py-0.5 rounded-full text-sm font-black ${p.is_ai ? "bg-fuchsia-500 text-slate-950" : "bg-slate-800 text-slate-200"}">
+            ${p.is_ai ? "AI" : "真人"} · ${p.role === "undercover" ? "臥底" : "平民"}
+          </div>
+          <div class="text-sm text-slate-300">詞彙：${escapeHtml(p.word || "")}</div>
+        </div>`;
+    })
+    .join("");
+
+  // 2. AI 逐輪內心想法 Tabs
+  const aiPlayers = rev.players.filter((p) => p.is_ai);
+  if (aiPlayers.length && !aiPlayers.some((p) => p.id === selectedAiTabId)) {
+    selectedAiTabId = aiPlayers[0].id;
+  }
+
+  els.aiTabs.innerHTML = aiPlayers
+    .map(
+      (p) => `
+      <button type="button" data-ai-tab="${escapeHtml(p.id)}" class="ai-tab-btn px-3.5 py-1.5 rounded-xl text-sm font-black transition ${p.id === selectedAiTabId ? "bg-fuchsia-500 text-slate-950" : "bg-slate-800 text-slate-300 hover:bg-slate-700"}">
+        ${escapeHtml(p.nickname)} (${p.role === "undercover" ? "臥底" : "平民"})
+      </button>`
+    )
+    .join("");
+
+  els.aiTabs.querySelectorAll(".ai-tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      selectedAiTabId = btn.dataset.aiTab;
+      renderReveal(rev);
+    });
+  });
+
+  const activeTraces = (rev.ai_traces || []).filter((t) => t.player_id === selectedAiTabId);
+  if (!activeTraces.length) {
+    els.aiThinkingTimeline.innerHTML = `<div class="text-slate-500 text-center py-8">此 AI 尚無思考鏈紀錄</div>`;
+  } else {
+    els.aiThinkingTimeline.innerHTML = activeTraces
+      .map((t) => {
+        const isDeceptive = t.decision.strategy === "active_deception";
+        return `
+          <div class="rounded-2xl p-4 border ${isDeceptive ? "bg-rose-950/40 border-rose-400/50" : "bg-slate-950 border-slate-800"} space-y-2">
+            <div class="flex items-center justify-between text-sm">
+              <span class="font-black ${isDeceptive ? "text-rose-300" : "text-sky-300"}">第 ${t.round_num} 輪 · ${escapeHtml(t.decision.strategy)}</span>
+              <span class="text-slate-400">懷疑自己是臥底：<strong class="text-white">${Math.round(t.decision.self_suspicion_score * 100)}%</strong></span>
+            </div>
+            <div class="text-base text-slate-100 leading-relaxed">${escapeHtml(t.decision.thinking_summary)}</div>
+            <div class="text-sm text-emerald-300 font-bold">實際發言：「${escapeHtml(t.final_speech)}」</div>
+          </div>`;
+      })
+      .join("");
+  }
+
+  // 3. Chart.js 圖靈測試得票率圖表
+  const stats = rev.turing_stats || { total_voters: 0, perfect_match_rate: 0, player_suspicion_rates: [] };
+  els.turingRateBadge.textContent = `全對率 ${stats.perfect_match_rate}%（共 ${stats.total_voters} 人投票）`;
+
+  const rates = stats.player_suspicion_rates || [];
+  if (typeof window.Chart !== "undefined" && rates.length) {
+    const ctx = document.getElementById("turingChart").getContext("2d");
+    if (turingChartInstance) turingChartInstance.destroy();
+    turingChartInstance = new window.Chart(ctx, {
+      type: "bar",
+      data: {
+        labels: rates.map((r) => `${r.nickname}${r.is_ai ? " (AI)" : ""}`),
+        datasets: [
+          {
+            label: "被懷疑是 AI 比例 (%)",
+            data: rates.map((r) => r.rate),
+            backgroundColor: rates.map((r) =>
+              r.is_ai ? "rgba(217, 70, 239, 0.8)" : "rgba(56, 189, 248, 0.55)"
+            ),
+            borderRadius: 8,
+          },
+        ],
+      },
+      options: {
+        indexAxis: "y",
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { display: false },
+        },
+        scales: {
+          x: {
+            min: 0,
+            max: 100,
+            ticks: { color: "#cbd5e1", callback: (v) => `${v}%` },
+            grid: { color: "rgba(148,163,184,0.15)" },
+          },
+          y: {
+            ticks: { color: "#f8fafc", font: { size: 13, weight: "bold" } },
+            grid: { display: false },
+          },
+        },
+      },
+    });
+  }
+
+  // 4. 說謊探測器燈號列（每個玩家取最高風險分數顯示，點擊看細項）
+  const allScores = rev.lie_scores || [];
+  els.lieLightsRow.innerHTML = rev.players
+    .map((p) => {
+      // 優先取該玩家 cot_audit 的最高分，真人則取 speech_only 最高分
+      const pScores = allScores.filter((s) => s.player_id === p.id);
+      const preferred = p.is_ai
+        ? pScores.filter((s) => s.mode === "cot_audit")
+        : pScores.filter((s) => s.mode === "speech_only");
+      const pool = preferred.length ? preferred : pScores;
+      const peak = pool.reduce((best, cur) => (!best || cur.score > best.score ? cur : best), null);
+      const level = peak ? peak.level : "LOW";
+      const label = level === "HIGH" ? "高" : level === "MEDIUM" ? "中" : "低";
+      const lightCls =
+        level === "HIGH"
+          ? "lie-light-high"
+          : level === "MEDIUM"
+            ? "lie-light-medium"
+            : "lie-light-low";
+      return `
+        <button type="button" data-lie-pid="${escapeHtml(p.id)}" class="lie-light-btn flex flex-col items-center gap-2 p-2.5 rounded-2xl bg-slate-950 hover:bg-slate-800 border border-slate-800 transition">
+          <div class="w-12 h-12 rounded-full ${lightCls} flex items-center justify-center font-black text-slate-950 text-base">
+            ${label}
+          </div>
+          <div class="text-xs font-bold text-white truncate max-w-full">${escapeHtml(p.nickname)}</div>
+          <div class="text-[11px] text-slate-400">${peak ? `${peak.score} 分` : "無紀錄"}</div>
+        </button>`;
+    })
+    .join("");
+
+  els.lieLightsRow.querySelectorAll(".lie-light-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const pid = btn.dataset.liePid;
+      const p = rev.players.find((x) => x.id === pid);
+      const pScores = allScores.filter((s) => s.player_id === pid);
+      if (!pScores.length) {
+        els.lieDetailBox.innerHTML = `<strong class="text-white">${escapeHtml(p?.nickname)}</strong> 本局尚無說謊探測器評分紀錄。`;
+        return;
+      }
+      els.lieDetailBox.innerHTML = `
+        <div class="font-black text-white mb-2">${escapeHtml(p?.nickname)}（${p?.is_ai ? "AI · 雙軌探測" : "真人 · 外部語意基準"}）各輪探測明細</div>
+        <div class="space-y-1.5">
+          ${pScores
+            .map(
+              (s) => `
+            <div class="text-xs bg-slate-900 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+              <span>第 ${s.round_num} 輪 [${s.mode === "cot_audit" ? "CoT 思考鏈審計" : "純發言盲測"}]：
+                <strong class="text-amber-300">${s.score} 分 (${s.level})</strong>
+                · 矛盾 ${s.contradiction_score} / 漂移 ${s.drift_score}${s.cot_gap_score !== null && s.cot_gap_score !== undefined ? ` / 表裡落差 ${s.cot_gap_score}` : ""}
+              </span>
+              <span class="text-slate-400">${escapeHtml(s.explanation)}</span>
+            </div>`
+            )
+            .join("")}
+        </div>
+      `;
+    });
+  });
+}
+
+function render() {
+  if (!state) return;
+  els.spectatorBadge.textContent = `觀眾 ${state.spectator_count} 人`;
+  els.phaseBadge.textContent =
+    state.round_num > 0
+      ? `第 ${state.round_num} 輪 · ${PHASE_LABELS[state.phase] || state.phase}`
+      : PHASE_LABELS[state.phase] || state.phase;
+
+  els.lobbySection.classList.toggle("hidden", state.phase !== "LOBBY");
+  const inGame = ["ASSIGNING", "SPEAKING", "VOTING", "TIE_BREAKING", "ROUND_RESULT", "GUESS_WORD"].includes(state.phase);
+  els.gameSection.classList.toggle("hidden", !inGame);
+  els.guessAiSection.classList.toggle("hidden", state.phase !== "POST_GAME_GUESS_AI");
+  els.revealSection.classList.toggle("hidden", state.phase !== "ANALYSIS_REVEAL");
+
+  if (state.phase === "LOBBY") {
+    els.lobbyCount.textContent = `${state.players.length} / ${state.config_public.total_players} 人`;
+    els.lobbyPlayersGrid.innerHTML = state.players
+      .map(
+        (p) => `
+        <div class="rounded-3xl bg-slate-900 border border-slate-800 p-5 flex items-center gap-4">
+          <div class="w-14 h-14 rounded-2xl bg-gradient-to-br from-sky-500/30 to-indigo-500/30 text-sky-200 font-black text-2xl flex items-center justify-center">
+            ${escapeHtml(p.nickname.slice(0, 1))}
+          </div>
+          <div class="min-w-0">
+            <div class="text-xl font-black text-white truncate">${escapeHtml(p.nickname)}</div>
+            <div class="text-sm ${p.connected ? "text-emerald-400" : "text-slate-500"}">${p.connected ? "已就緒" : "離線"}</div>
+          </div>
+        </div>`
+      )
+      .join("");
+  }
+
+  if (inGame) {
+    if (state.phase === "SPEAKING" || state.phase === "TIE_BREAKING") {
+      els.gameStatusTitle.textContent = state.phase === "TIE_BREAKING" ? "平票 PK 辯解！" : "輪流描述詞彙";
+      els.gameStatusSub.textContent = `目前輪到：${findName(state.current_speaker_id)}`;
+    } else if (state.phase === "VOTING") {
+      const voted = state.players.filter((p) => p.is_alive && p.has_voted).length;
+      const alive = state.players.filter((p) => p.is_alive).length;
+      els.gameStatusTitle.textContent = state.is_tie_break_vote ? "平票重投進行中" : "全員投票抓臥底";
+      els.gameStatusSub.textContent = `投票進度：${voted} / ${alive} 人已完成`;
+    } else if (state.phase === "GUESS_WORD") {
+      els.gameStatusTitle.textContent = "最後翻盤機會！";
+      els.gameStatusSub.textContent = `${findName(state.guessing_player_id)} 正在猜測平民詞彙...`;
+    } else {
+      els.gameStatusTitle.textContent = PHASE_LABELS[state.phase] || state.phase;
+      els.gameStatusSub.textContent = "";
+    }
+
+    els.gamePlayersList.innerHTML = state.players
+      .map((p) => {
+        const isCurrent = p.id === state.current_speaker_id;
+        return `
+          <div class="rounded-2xl px-4 py-3 border flex items-center justify-between ${!p.is_alive ? "bg-slate-900/40 border-slate-800/60 opacity-45" : isCurrent ? "bg-sky-500/15 border-sky-400 speaker-highlight" : "bg-slate-900 border-slate-800"}">
+            <div class="text-xl font-black ${!p.is_alive ? "line-through text-slate-500" : "text-white"}">${escapeHtml(p.nickname)}</div>
+            <div class="text-sm font-bold ${isCurrent ? "text-sky-300" : "text-slate-400"}">
+              ${!p.is_alive ? "已出局" : isCurrent ? "發言中..." : state.phase === "VOTING" && p.has_voted ? "已投票 ✓" : "存活"}
+            </div>
+          </div>`;
+      })
+      .join("");
+
+    els.speechStream.innerHTML = state.speeches.length
+      ? state.speeches
+          .map(
+            (sp) => `
+          <div class="rounded-2xl p-4 bg-slate-950 border border-slate-800">
+            <div class="text-sm font-bold text-sky-400 mb-1">第 ${sp.round_num} 輪 · ${escapeHtml(sp.nickname)}${sp.is_tie_break ? " (PK)" : ""}</div>
+            <div class="text-2xl font-bold text-white leading-snug">${escapeHtml(sp.content)}</div>
+          </div>`
+          )
+          .join("")
+      : `<div class="text-center text-xl text-slate-500 py-16">等待第一位玩家發言...</div>`;
+    els.speechStream.scrollTop = els.speechStream.scrollHeight;
+
+    if (state.phase === "ROUND_RESULT" && state.last_round_result) {
+      const rr = state.last_round_result;
+      els.roundResultBanner.classList.remove("hidden");
+      els.roundResultBanner.innerHTML = rr.eliminated_player_id
+        ? `<div class="text-3xl font-black text-white">${escapeHtml(rr.eliminated_nickname)} 出局！</div>
+           <div class="text-xl font-bold ${rr.eliminated_is_undercover ? "text-rose-300" : "text-sky-300"}">${rr.eliminated_is_undercover ? "他是臥底！" : "他不是臥底（是平民）"}</div>`
+        : `<div class="text-2xl font-black text-amber-300">${escapeHtml(rr.no_elimination_reason || "本輪無人出局")}</div>`;
+    } else {
+      els.roundResultBanner.classList.add("hidden");
+    }
+  }
+
+  if (state.phase === "POST_GAME_GUESS_AI") {
+    els.guessAiWinnerBadge.textContent =
+      state.winner === "CIVILIAN_WIN" ? "本局勝負：平民陣營獲勝！" : "本局勝負：臥底陣營獲勝！";
+    els.guessAiVoteCounter.textContent = `${state.final_ai_guess_count} 人已送出`;
+  }
+
+  if (state.phase === "ANALYSIS_REVEAL" && state.reveal) {
+    renderReveal(state.reveal);
+  }
+}
+
+setInterval(() => {
+  if (!state || !state.deadline_ts) {
+    els.countdownBadge.classList.add("hidden");
+    return;
+  }
+  const sec = remainingSeconds(state.deadline_ts);
+  if (sec === null) {
+    els.countdownBadge.classList.add("hidden");
+    return;
+  }
+  els.countdownBadge.textContent = `${sec}s`;
+  els.countdownBadge.classList.remove("hidden");
+}, 500);
+
+const wsClient = new GameWSClient({
+  roomCode,
+  token: projectorToken,
+  clientType: "projector",
+  onEvent(msg) {
+    if (msg.type === "FULL_STATE_SYNC") {
+      state = msg.payload;
+      render();
+    } else if (msg.type === "QR_UPDATED") {
+      els.qrImg.src = msg.payload.qr_base64;
+      els.joinUrlText.textContent = msg.payload.join_url;
+    } else if (msg.type === "PLAYER_TYPING") {
+      els.typingText.textContent = `${msg.payload.nickname} 正在輸入中`;
+      els.typingBanner.classList.remove("hidden");
+    } else if (msg.type === "SPEECH_ADDED") {
+      els.typingBanner.classList.add("hidden");
+    } else if (msg.type === "REVEAL_DATA") {
+      if (state) {
+        state.phase = "ANALYSIS_REVEAL";
+        state.reveal = msg.payload;
+        render();
+      }
+    }
+  },
+});
+
+fetchQr();
+wsClient.connect();

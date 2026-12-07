@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}觀眾模式 · 房間 {{ room_code }}{% endblock %}
+
+{% block body_class %}bg-slate-950 text-slate-100 h-[100dvh] overflow-hidden{% endblock %}
+
+{% block content %}
+<div class="max-w-md mx-auto h-full flex flex-col bg-slate-950" data-room-code="{{ room_code }}">
+  <header class="shrink-0 px-4 py-3 bg-slate-900/95 border-b border-slate-800 flex items-center justify-between">
+    <div class="flex items-center gap-2">
+      <span id="connDot" class="w-2.5 h-2.5 rounded-full bg-amber-400"></span>
+      <div>
+        <div class="flex items-center gap-2">
+          <span class="font-black text-sky-300">{{ room_code }}</span>
+          <span class="px-2 py-0.5 rounded-full bg-fuchsia-500/20 text-fuchsia-300 text-xs font-bold">觀眾模式</span>
+        </div>
+        <div id="specHeaderSub" class="text-xs text-slate-400">連線中...</div>
+      </div>
+    </div>
+    <span id="phaseBadge" class="px-2.5 py-1 rounded-xl bg-slate-800 text-slate-200 text-xs font-bold">準備大廳</span>
+  </header>
+
+  <div id="toastBar" class="hidden shrink-0 mx-4 mt-2 px-3.5 py-2 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-xs font-semibold"></div>
+
+  <!-- 即時發言牆 -->
+  <main id="mainScroll" class="flex-1 overflow-y-auto px-4 py-3 space-y-3">
+    <div id="playerChips" class="flex flex-wrap gap-1.5"></div>
+    <div id="speechWall" class="space-y-2.5"></div>
+    <div id="typingBanner" class="hidden flex items-center gap-2 px-3 py-2 rounded-xl bg-sky-500/10 border border-sky-500/30 text-sky-300 text-xs font-semibold">
+      <span id="typingText"></span>
+      <span class="inline-flex gap-1"><span class="typing-dot"></span><span class="typing-dot"></span><span class="typing-dot"></span></span>
+    </div>
+    <div id="revealSection" class="hidden space-y-3"></div>
+  </main>
+
+  <!-- 觀眾互動猜 AI 面板 -->
+  <footer id="guessPanel" class="shrink-0 p-3.5 bg-slate-900/95 border-t border-slate-800 space-y-2.5">
+    <div class="flex items-center justify-between">
+      <div id="guessTitle" class="text-xs font-bold text-fuchsia-300">每輪即時猜測：誰像 AI？</div>
+      <div id="guessCountLabel" class="text-[11px] text-slate-400"></div>
+    </div>
+    <div id="guessButtonsGrid" class="grid grid-cols-3 gap-1.5"></div>
+    <button
+      id="submitGuessBtn"
+      type="button"
+      class="w-full py-2.5 rounded-2xl bg-gradient-to-r from-fuchsia-500 to-indigo-500 disabled:opacity-40 text-white font-black text-sm"
+    >
+      鎖定本輪猜測
+    </button>
+  </footer>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script type="module" src="/static/js/spectator.js"></script>
+{% endblock %}

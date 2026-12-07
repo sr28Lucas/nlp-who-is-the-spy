@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>{% block title %}誰是臥底 × AI{% endblock %}</title>
+  {% if offline_mode %}
+    <script src="/static/vendor/tailwind-play.js"></script>
+    <script src="/static/vendor/chart.umd.min.js"></script>
+  {% else %}
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+  {% endif %}
+  <link rel="stylesheet" href="/static/css/custom.css" />
+  {% block head_extra %}{% endblock %}
+</head>
+<body class="{% block body_class %}bg-slate-950 text-slate-100 min-h-screen antialiased{% endblock %}">
+  {% block content %}{% endblock %}
+  {% block scripts %}{% endblock %}
+</body>
+</html>

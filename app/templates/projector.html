@@ -1,0 +1,140 @@
+{% extends "base.html" %}
+{% block title %}投影大螢幕 · 房間 {{ room_code }}{% endblock %}
+
+{% block body_class %}bg-slate-950 text-slate-100 min-h-screen overflow-x-hidden{% endblock %}
+
+{% block content %}
+<div
+  class="min-h-screen flex flex-col p-6 lg:p-8 gap-6 max-w-[1600px] mx-auto"
+  data-room-code="{{ room_code }}"
+  data-initial-token="{{ initial_token }}"
+>
+  <!-- 頂部大字體橫幅 -->
+  <header class="flex items-center justify-between gap-4 border-b border-slate-800 pb-4">
+    <div class="flex items-center gap-4">
+      <div class="text-3xl font-black bg-gradient-to-r from-sky-300 via-indigo-200 to-fuchsia-300 bg-clip-text text-transparent">
+        誰是臥底 × AI
+      </div>
+      <span class="px-4 py-1 rounded-2xl bg-slate-900 border border-slate-700 text-sky-300 font-black text-xl tracking-[0.25em]">
+        {{ room_code }}
+      </span>
+      <span id="phaseBadge" class="px-4 py-1 rounded-2xl bg-indigo-500/20 border border-indigo-400/40 text-indigo-200 font-black text-lg">
+        準備大廳
+      </span>
+    </div>
+    <div class="flex items-center gap-4">
+      <div id="spectatorBadge" class="text-slate-400 text-lg font-bold">觀眾 0 人</div>
+      <div id="countdownBadge" class="hidden px-4 py-1 rounded-2xl bg-amber-500/20 border border-amber-400/50 text-amber-300 font-mono font-black text-2xl"></div>
+    </div>
+  </header>
+
+  <!-- 1. LOBBY 大廳掃碼畫面 -->
+  <section id="lobbySection" class="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+    <div class="lg:col-span-5 rounded-3xl bg-slate-900 border border-slate-800 p-8 text-center space-y-5 shadow-2xl">
+      <div class="text-xl font-bold text-sky-300">手機掃描 QR Code 立即加入</div>
+      <div class="inline-block p-4 rounded-3xl bg-white shadow-xl">
+        <img id="qrImg" alt="Join QR Code" class="w-64 h-64 lg:w-72 lg:h-72" />
+      </div>
+      <div class="space-y-1">
+        <div class="text-sm text-slate-400">房間碼</div>
+        <div class="text-5xl font-black tracking-[0.3em] text-white">{{ room_code }}</div>
+        <div id="joinUrlText" class="text-sm text-sky-400 font-mono break-all pt-2"></div>
+      </div>
+    </div>
+
+    <div class="lg:col-span-7 space-y-5">
+      <div class="flex items-baseline justify-between">
+        <h2 class="text-3xl font-black text-white">已入座玩家</h2>
+        <span id="lobbyCount" class="text-2xl font-black text-sky-300">0 / 6</span>
+      </div>
+      <div id="lobbyPlayersGrid" class="grid grid-cols-2 sm:grid-cols-3 gap-4"></div>
+    </div>
+  </section>
+
+  <!-- 2. 遊戲進行中大螢幕 -->
+  <section id="gameSection" class="hidden flex-1 grid grid-cols-1 lg:grid-cols-12 gap-6">
+    <!-- 左側玩家狀態牆 -->
+    <div class="lg:col-span-4 space-y-3">
+      <div id="gameStatusCard" class="rounded-3xl bg-indigo-950/60 border border-indigo-400/40 p-5">
+        <div id="gameStatusTitle" class="text-2xl font-black text-white">輪流發言中</div>
+        <div id="gameStatusSub" class="text-base text-indigo-200 mt-1"></div>
+      </div>
+      <div id="gamePlayersList" class="space-y-2.5"></div>
+    </div>
+
+    <!-- 右側大字體即時發言牆 -->
+    <div class="lg:col-span-8 flex flex-col rounded-3xl bg-slate-900/90 border border-slate-800 p-6 max-h-[75vh]">
+      <div class="text-lg font-black text-slate-300 mb-4">全場即時發言紀錄</div>
+      <div id="speechStream" class="flex-1 overflow-y-auto space-y-3.5 pr-2"></div>
+      <div id="typingBanner" class="hidden mt-4 px-5 py-3 rounded-2xl bg-sky-500/15 border border-sky-400/40 text-sky-200 text-xl font-bold flex items-center gap-3">
+        <span id="typingText"></span>
+        <span class="inline-flex gap-1.5"><span class="typing-dot"></span><span class="typing-dot"></span><span class="typing-dot"></span></span>
+      </div>
+      <div id="roundResultBanner" class="hidden mt-4 p-5 rounded-2xl bg-gradient-to-r from-rose-500/20 to-amber-500/20 border border-amber-400/50 text-center space-y-1"></div>
+    </div>
+  </section>
+
+  <!-- 3. 全班投票：誰是 AI？ -->
+  <section id="guessAiSection" class="hidden flex-1 flex flex-col items-center justify-center text-center space-y-8 py-8">
+    <div id="guessAiWinnerBadge" class="px-6 py-2 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-300 text-2xl font-black"></div>
+    <h1 class="text-5xl lg:text-6xl font-black text-white">全班投票：哪幾位玩家是 AI？</h1>
+    <p class="text-2xl text-slate-300">請在手機上勾選你覺得最像 AI 的玩家！</p>
+    <div class="w-full max-w-xl rounded-3xl bg-slate-900 border border-slate-800 p-8 space-y-4">
+      <div class="text-xl text-slate-400">目前已完成投票人數</div>
+      <div id="guessAiVoteCounter" class="text-6xl font-black text-fuchsia-300">0</div>
+    </div>
+  </section>
+
+  <!-- 4. 賽後揭曉與 AI 內心復盤（對齊提案示意圖） -->
+  <section id="revealSection" class="hidden flex-1 space-y-6">
+    <!-- 頂部勝負與詞組＋賽評總結 -->
+    <div id="revealHeaderCard" class="rounded-3xl bg-gradient-to-r from-indigo-950 via-slate-900 to-fuchsia-950 border border-indigo-500/40 p-6 flex flex-wrap items-center justify-between gap-4"></div>
+
+    <!-- 身分翻牌列（6 人並排） -->
+    <div class="space-y-2.5">
+      <div class="text-lg font-black text-slate-300">真實身分揭曉</div>
+      <div id="revealIdentityRow" class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3.5"></div>
+    </div>
+
+    <!-- 下半雙欄：左「AI 逐輪內心想法」｜右「全班猜 AI 圖表 + 說謊探測器燈號列」 -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <!-- AI 每輪想法 -->
+      <div class="lg:col-span-6 rounded-3xl bg-slate-900 border border-slate-800 p-6 space-y-4">
+        <div class="flex items-center justify-between flex-wrap gap-2">
+          <h3 class="text-xl font-black text-fuchsia-300">AI 每一輪的內心想法</h3>
+          <div id="aiTabs" class="flex gap-2"></div>
+        </div>
+        <div id="aiThinkingTimeline" class="space-y-3 max-h-[380px] overflow-y-auto pr-1"></div>
+      </div>
+
+      <!-- 圖靈測試長條圖 + 說謊探測器燈號 -->
+      <div class="lg:col-span-6 space-y-5">
+        <div class="rounded-3xl bg-slate-900 border border-slate-800 p-6 space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="text-xl font-black text-sky-300">全班猜 AI 得票率（圖靈測試）</h3>
+            <span id="turingRateBadge" class="px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-300 text-sm font-black"></span>
+          </div>
+          <div class="h-48">
+            <canvas id="turingChart"></canvas>
+          </div>
+        </div>
+
+        <div class="rounded-3xl bg-slate-900 border border-slate-800 p-6 space-y-4">
+          <div class="flex items-center justify-between flex-wrap gap-2">
+            <h3 class="text-xl font-black text-amber-300">說謊探測器燈號（點擊查看三維度分數）</h3>
+            <span class="text-xs text-slate-400">真人：外部語意基準｜AI：外部語意＋思考鏈雙軌探測</span>
+          </div>
+          <div id="lieLightsRow" class="grid grid-cols-3 sm:grid-cols-6 gap-3"></div>
+          <div id="lieDetailBox" class="rounded-2xl bg-slate-950 border border-slate-800 p-4 text-sm text-slate-300">
+            點選上方任一位玩家的燈號，即可展開詞彙矛盾度、跨輪漂移與思考鏈表裡落差分析。
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script type="module" src="/static/js/projector.js"></script>
+{% endblock %}

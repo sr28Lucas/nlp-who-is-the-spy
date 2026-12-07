@@ -1,0 +1,169 @@
+{% extends "base.html" %}
+{% block title %}玩家畫面 · 房間 {{ room_code }}{% endblock %}
+
+{% block body_class %}bg-slate-950 text-slate-100 h-[100dvh] overflow-hidden{% endblock %}
+
+{% block content %}
+<div class="max-w-md mx-auto h-full flex flex-col bg-slate-950" data-room-code="{{ room_code }}">
+  <!-- 頂部狀態列 -->
+  <header class="shrink-0 px-4 py-3 bg-slate-900/95 border-b border-slate-800 flex items-center justify-between gap-2">
+    <div class="flex items-center gap-2 min-w-0">
+      <span id="connDot" class="w-2.5 h-2.5 rounded-full bg-amber-400 shrink-0" title="連線狀態"></span>
+      <div class="truncate">
+        <div class="flex items-center gap-1.5">
+          <span class="font-black text-sky-300 tracking-wider">{{ room_code }}</span>
+          <span id="roundBadge" class="px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 text-xs font-bold">準備大廳</span>
+        </div>
+        <div id="myNicknameBar" class="text-xs text-slate-400 truncate">連線中...</div>
+      </div>
+    </div>
+
+    <!-- 我的詞彙卡片（點擊可模糊遮罩防偷看） -->
+    <button
+      id="wordCardBtn"
+      type="button"
+      class="shrink-0 px-3.5 py-1.5 rounded-2xl bg-gradient-to-r from-indigo-600/30 to-sky-600/30 border border-sky-400/40 text-right active:scale-95 transition"
+      title="點擊切換遮罩防偷看"
+    >
+      <div class="text-[10px] text-sky-300 font-semibold leading-tight">我的詞彙（點擊遮罩）</div>
+      <div id="myWordText" class="text-base font-black text-white leading-tight mt-0.5">等待發牌</div>
+    </button>
+  </header>
+
+  <!-- 錯誤／系統提示條 -->
+  <div id="toastBar" class="hidden shrink-0 mx-4 mt-2 px-3.5 py-2 rounded-xl bg-rose-500/20 border border-rose-500/40 text-rose-200 text-xs font-semibold"></div>
+
+  <!-- 當前倒數與狀態橫幅 -->
+  <div id="statusBanner" class="hidden shrink-0 mx-4 mt-2.5 px-4 py-2.5 rounded-2xl bg-slate-900 border border-slate-800 flex items-center justify-between gap-2">
+    <div id="statusText" class="text-sm font-bold text-sky-200"></div>
+    <div id="countdownBadge" class="hidden px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-mono font-bold text-sm"></div>
+  </div>
+
+  <!-- 主內容區（可捲動） -->
+  <main id="mainScroll" class="flex-1 overflow-y-auto px-4 py-3 space-y-4">
+    <!-- LOBBY 視圖 -->
+    <section id="lobbyView" class="space-y-4">
+      <div class="rounded-2xl bg-slate-900/90 border border-slate-800 p-4 text-center space-y-1">
+        <div class="text-lg font-black text-white">等待主持人開始遊戲</div>
+        <p id="lobbySubtext" class="text-xs text-slate-400">人齊後主持人將立即發牌</p>
+      </div>
+      <div id="lobbyPlayersGrid" class="grid grid-cols-2 gap-2.5"></div>
+    </section>
+
+    <!-- 遊戲進行中：發言時間軸 -->
+    <section id="gameView" class="hidden space-y-3">
+      <!-- 存活玩家膠囊列 -->
+      <div id="playerChips" class="flex flex-wrap gap-1.5"></div>
+
+      <!-- 發言氣泡流 -->
+      <div id="speechTimeline" class="space-y-2.5"></div>
+
+      <!-- 正在輸入中提示 -->
+      <div id="typingBanner" class="hidden flex items-center gap-2 px-3.5 py-2 rounded-2xl bg-sky-500/10 border border-sky-500/30 text-sky-300 text-xs font-semibold">
+        <span id="typingText"></span>
+        <span class="inline-flex gap-1 ml-1">
+          <span class="typing-dot"></span>
+          <span class="typing-dot"></span>
+          <span class="typing-dot"></span>
+        </span>
+      </div>
+
+      <!-- 本輪投票結算卡 -->
+      <div id="roundResultCard" class="hidden rounded-2xl bg-indigo-950/60 border border-indigo-400/40 p-4 space-y-2"></div>
+    </section>
+
+    <!-- 賽後猜 AI 視圖 -->
+    <section id="guessAiView" class="hidden space-y-4">
+      <div class="rounded-2xl bg-gradient-to-br from-fuchsia-600/20 to-indigo-600/20 border border-fuchsia-400/40 p-4 text-center space-y-1">
+        <div id="winnerBannerGuessAi" class="text-xs font-bold text-amber-300"></div>
+        <div class="text-xl font-black text-white">抓出藏在其中的 AI！</div>
+        <p id="guessAiHint" class="text-xs text-slate-300"></p>
+      </div>
+      <div id="guessAiCards" class="grid grid-cols-2 gap-2.5"></div>
+      <button
+        id="submitAiGuessBtn"
+        type="button"
+        class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-fuchsia-500 to-indigo-500 disabled:opacity-40 text-white font-black text-base shadow-lg"
+      >
+        送出我的猜測
+      </button>
+    </section>
+
+    <!-- 賽後揭曉視圖 -->
+    <section id="revealView" class="hidden space-y-4">
+      <div id="revealSummaryCard" class="rounded-2xl bg-gradient-to-br from-sky-500/20 to-purple-600/20 border border-sky-400/40 p-4 text-center space-y-1.5"></div>
+      <div id="revealPlayersList" class="space-y-2"></div>
+      <p class="text-center text-xs text-slate-400">完整 AI 內心獨白與說謊探測器數值請看大螢幕投影幕！</p>
+    </section>
+  </main>
+
+  <!-- 底部操作區（依階段動態切換） -->
+  <footer id="bottomDock" class="shrink-0 p-3 bg-slate-900/95 border-t border-slate-800 space-y-2">
+    <!-- 發言輸入區 -->
+    <form id="speechForm" class="hidden space-y-1.5">
+      <div id="wordWarning" class="hidden text-xs font-bold text-rose-400 px-1">
+        發言不可直接包含你的詞彙！
+      </div>
+      <div class="flex gap-2">
+        <input
+          id="speechInput"
+          type="text"
+          maxlength="80"
+          placeholder="輸入你對詞彙的描述（不能直接說出詞彙）..."
+          class="flex-1 px-3.5 py-2.5 rounded-2xl bg-slate-950 border border-slate-700 focus:border-sky-400 focus:outline-none text-sm text-white disabled:opacity-50"
+        />
+        <button
+          id="speechSendBtn"
+          type="submit"
+          class="px-4 py-2.5 rounded-2xl bg-sky-500 hover:bg-sky-400 disabled:opacity-40 text-slate-950 font-black text-sm shrink-0"
+        >
+          送出
+        </button>
+      </div>
+    </form>
+
+    <!-- 投票按鈕區 -->
+    <div id="voteDock" class="hidden space-y-2">
+      <div id="voteDockTitle" class="text-xs font-bold text-amber-300 text-center">請點選你認為最可疑的臥底</div>
+      <div id="voteButtonsGrid" class="grid grid-cols-2 gap-2"></div>
+    </div>
+
+    <!-- 等待狀態條 -->
+    <div id="waitingDock" class="text-center text-xs text-slate-400 py-1.5">
+      等待遊戲開始...
+    </div>
+  </footer>
+</div>
+
+<!-- 臥底翻盤猜詞全螢幕彈窗 -->
+<div id="guessWordModal" class="hidden fixed inset-0 z-50 bg-slate-950/90 backdrop-blur flex items-center justify-center p-5">
+  <div class="w-full max-w-sm rounded-3xl bg-slate-900 border-2 border-amber-400/70 p-6 space-y-4 shadow-2xl">
+    <div class="text-center space-y-1">
+      <div class="text-xs font-bold text-amber-300 uppercase tracking-wider">最後翻盤機會！</div>
+      <h2 class="text-2xl font-black text-white">你被投出了，猜猜平民詞！</h2>
+      <p class="text-xs text-slate-400">猜中平民的詞彙即可直接逆轉獲勝（同義詞也算）</p>
+      <div id="guessWordTimer" class="text-2xl font-mono font-black text-amber-400 pt-1">20s</div>
+    </div>
+    <form id="guessWordForm" class="space-y-3">
+      <input
+        id="guessWordInput"
+        type="text"
+        maxlength="24"
+        placeholder="輸入你猜的平民詞彙"
+        required
+        class="w-full px-4 py-3 rounded-2xl bg-slate-950 border border-slate-700 focus:border-amber-400 focus:outline-none text-center text-lg font-bold text-white"
+      />
+      <button
+        type="submit"
+        class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 font-black text-base"
+      >
+        送出翻盤猜詞
+      </button>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script type="module" src="/static/js/player.js"></script>
+{% endblock %}
