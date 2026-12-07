@@ -45,16 +45,19 @@ uv run uvicorn app.main:app --host 0.0.0.0 --port 8000
 直接雙擊專案根目錄的 [`start_demo.bat`](start_demo.bat)，或在 PowerShell 執行：
 
 ```powershell
-# 模式 1：自動啟動 Cloudflare Quick Tunnel + 伺服器（自動把公開 HTTPS 網址寫進 QR Code）
+# 模式 1：自動選最穩反代（優先免安裝 localhost.run SSH 隧道，失敗自動切換 Cloudflare）
+.\scripts\start_demo.ps1 -Tunnel auto
+
+# 模式 2：指定 Cloudflare Quick Tunnel（含自動 DNS 檢查與降級備援）
 .\scripts\start_demo.ps1 -Tunnel cloudflare
 
-# 模式 2：純本機 / 區網熱點模式（不開反代）
+# 模式 3：純本機 / 區網熱點模式（不開反代）
 .\scripts\start_demo.ps1 -Tunnel none
 
-# 模式 3：100% 離線備援模式（強制使用本地靜態資源 + Ollama）
+# 模式 4：100% 離線備援模式（強制使用本地靜態資源 + Ollama）
 .\scripts\start_demo.ps1 -Tunnel none -Offline
 
-# 模式 4：改用 ngrok 反代
+# 模式 5：改用 ngrok 反代（需先綁定 authtoken）
 .\scripts\start_demo.ps1 -Tunnel ngrok
 ```
 

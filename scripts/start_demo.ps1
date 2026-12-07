@@ -1,6 +1,6 @@
 param(
-    [ValidateSet("cloudflare", "ngrok", "none")]
-    [string]$Tunnel = "cloudflare",
+    [ValidateSet("auto", "ssh", "cloudflare", "ngrok", "none")]
+    [string]$Tunnel = "auto",
     [int]$Port = 8000,
     [switch]$Offline,
     [switch]$NoBrowser,
