@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field
 
 from app.ai.llm_provider import BaseLLMProvider
 from app.ai.prompts import build_post_game_analysis_prompts
-from app.core.validator import replace_player_ids_with_nicknames
+from app.core.validator import replace_player_ids_with_nicknames, to_traditional_chinese
 
 if TYPE_CHECKING:
     from app.core.game_engine import GameEngine
+
+logger = logging.getLogger(__name__)
 
 
 class AIHighlight(BaseModel):
@@ -41,6 +44,12 @@ class PostGameAnalyzer:
 
     def _build_compact_transcript(self, engine: GameEngine) -> dict[str, Any]:
         id_to_name = {p.id: p.nickname for p in engine.players.values()}
+        id_to_true_role = {
+            p.id: (
+                "真實身分：臥底" if p.role and p.role.value == "undercover" else "真實身分：平民"
+            )
+            for p in engine.players.values()
+        }
         turing = engine.compute_turing_stats()
         turing_readable = {
             "total_voters": turing["total_voters"],
@@ -98,7 +107,9 @@ class PostGameAnalyzer:
                     "id": p.id,
                     "nickname": p.nickname,
                     "is_ai": p.is_ai,
+                    "identity_label": "AI 玩家" if p.is_ai else "真人玩家",
                     "role": p.role.value if p.role else None,
+                    "true_role_label": id_to_true_role.get(p.id, "真實身分：平民"),
                     "word": p.word,
                     "is_alive": p.is_alive,
                 }
@@ -133,6 +144,7 @@ class PostGameAnalyzer:
                     "round": t.round_num,
                     "player_id": t.player_id,
                     "nickname": id_to_name.get(t.player_id, t.player_id),
+                    "true_role_label": id_to_true_role.get(t.player_id, "真實身分：平民"),
                     "strategy": t.decision.strategy,
                     "self_suspicion_score": t.decision.self_suspicion_score,
                     "suspected_civilian_word": t.decision.suspected_civilian_word,
@@ -183,6 +195,7 @@ class PostGameAnalyzer:
             "mvp_nickname": mvp,
             "mvp_reason": "關鍵輪次表現穩定，帶動全場推理節奏。",
             "ai_highlights": highlights,
+            "is_fallback": True,
         }
 
     async def analyze(self, engine: GameEngine) -> dict[str, Any]:
@@ -199,14 +212,24 @@ class PostGameAnalyzer:
             )
             id_to_name = {p.id: p.nickname for p in engine.players.values()}
             data = report.model_dump(mode="json")
-            data["overview"] = replace_player_ids_with_nicknames(data["overview"], id_to_name)
-            data["mvp_nickname"] = replace_player_ids_with_nicknames(
-                data["mvp_nickname"], id_to_name
+            data["overview"] = replace_player_ids_with_nicknames(
+                to_traditional_chinese(data["overview"]), id_to_name
             )
-            data["mvp_reason"] = replace_player_ids_with_nicknames(data["mvp_reason"], id_to_name)
+            data["mvp_nickname"] = replace_player_ids_with_nicknames(
+                to_traditional_chinese(data["mvp_nickname"]), id_to_name
+            )
+            data["mvp_reason"] = replace_player_ids_with_nicknames(
+                to_traditional_chinese(data["mvp_reason"]), id_to_name
+            )
             for h in data.get("ai_highlights", []):
-                h["nickname"] = replace_player_ids_with_nicknames(h["nickname"], id_to_name)
-                h["summary"] = replace_player_ids_with_nicknames(h["summary"], id_to_name)
+                h["nickname"] = replace_player_ids_with_nicknames(
+                    to_traditional_chinese(h["nickname"]), id_to_name
+                )
+                h["summary"] = replace_player_ids_with_nicknames(
+                    to_traditional_chinese(h["summary"]), id_to_name
+                )
+            data["is_fallback"] = False
             return data
-        except Exception:  # noqa: BLE001
+        except Exception as exc:
+            logger.warning("PostGameAnalyzer 失敗，改用備援賽評：%s", exc, exc_info=True)
             return self._fallback_report(engine)

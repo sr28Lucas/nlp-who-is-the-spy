@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 from app.ai.llm_provider import BaseLLMProvider
 from app.ai.prompts import build_cot_gap_judge_prompts, build_speech_only_judge_prompts
+from app.core.validator import to_traditional_chinese
 from app.models.schemas import LieScoreResult, SpeechEvalContext
 
 
@@ -66,7 +67,8 @@ class SpeechOnlyDetector(BaseLieDetector):
                 contradiction_score=contradiction,
                 drift_score=drift,
                 cot_gap_score=None,
-                explanation=judged.explanation.strip() or "已完成語意矛盾與漂移評估",
+                explanation=to_traditional_chinese(judged.explanation.strip())
+                or "已完成語意矛盾與漂移評估",
             )
         except Exception:  # noqa: BLE001
             return LieScoreResult(
@@ -121,15 +123,16 @@ class ThinkingAuditDetector(BaseLieDetector):
             cot_gap = _clamp_score(judged.cot_gap_score)
             has_history = len(context.previous_speeches) > 0
             if has_history:
-                score = _clamp_score(
+                linear_score = (
                     0.40 * baseline.contradiction_score
                     + 0.20 * baseline.drift_score
                     + 0.40 * cot_gap
                 )
             else:
-                score = _clamp_score(0.50 * baseline.contradiction_score + 0.50 * cot_gap)
+                linear_score = 0.50 * baseline.contradiction_score + 0.50 * cot_gap
+            score = _clamp_score(max(linear_score, 0.80 * cot_gap))
 
-            explanation = judged.explanation.strip() or baseline.explanation
+            explanation = to_traditional_chinese(judged.explanation.strip()) or baseline.explanation
             return LieScoreResult(
                 score=score,
                 level=LieScoreResult.level_from_score(score),
@@ -147,5 +150,5 @@ class ThinkingAuditDetector(BaseLieDetector):
                 contradiction_score=baseline.contradiction_score,
                 drift_score=baseline.drift_score,
                 cot_gap_score=None,
-                explanation=baseline.explanation,
+                explanation="CoT 探測器暫時無法連線，退回純發言基準",
             )

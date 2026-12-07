@@ -55,9 +55,9 @@
     <div class="lg:col-span-5 space-y-5">
       <!-- 當前階段唯一主操作區（只顯示此刻能按的按鈕） -->
       <section class="rounded-3xl bg-slate-900 border border-slate-800 p-5 space-y-3">
-        <div class="flex items-center justify-between">
-          <h2 class="text-sm font-black text-amber-300 uppercase tracking-wider">當前階段操作</h2>
-          <span id="phaseHintText" class="text-xs text-slate-400"></span>
+        <div class="flex items-start justify-between gap-3">
+          <h2 class="text-sm font-black text-amber-300 uppercase tracking-wider shrink-0 whitespace-nowrap">當前階段操作</h2>
+          <span id="phaseHintText" class="text-xs text-slate-400 text-right leading-relaxed"></span>
         </div>
 
         <!-- 依階段動態注入按鈕 -->
@@ -103,6 +103,19 @@
           </div>
 
           <form id="configForm" class="space-y-3 text-xs">
+            <div class="rounded-2xl bg-gradient-to-r from-amber-500/15 via-fuchsia-500/15 to-sky-500/15 border border-amber-400/40 p-3 space-y-1.5">
+              <button
+                id="applyDemoPresetBtn"
+                type="button"
+                class="w-full py-2 px-3 rounded-xl bg-gradient-to-r from-amber-400 to-fuchsia-400 hover:from-amber-300 hover:to-fuchsia-300 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 font-black text-xs shadow transition"
+              >
+                一鍵套用課堂 6 人 Demo 黃金設定
+              </button>
+              <p class="text-[11px] text-amber-200/90 text-center">
+                6 人、2 AI、1 臥底、保證 AI 臥底、積極度 65%
+              </p>
+            </div>
+
             <div class="grid grid-cols-3 gap-2">
               <div>
                 <label class="block text-slate-400 mb-1">總玩家數</label>

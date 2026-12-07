@@ -123,6 +123,7 @@ class RoomManager:
             word_bank=self.word_bank,
             ws_manager=self.ws_manager,
             db=self.db,
+            settings=self.settings,
             headless=headless,
         )
         self.rooms[room_code] = engine

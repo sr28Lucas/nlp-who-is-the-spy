@@ -107,6 +107,32 @@ class AIPlayerAgent:
             if t.player_id == player_id
         ]
 
+    @staticmethod
+    def _format_round_results(engine: GameEngine) -> list[str]:
+        id_to_name = {p.id: p.nickname for p in engine.players.values()}
+        lines: list[str] = []
+        for r in engine.round_results:
+            vote_parts: list[str] = []
+            for target_id, voter_ids in r.voters_by_target.items():
+                target_name = id_to_name.get(target_id, target_id)
+                voter_names = "、".join(id_to_name.get(vid, vid) for vid in voter_ids)
+                vote_parts.append(f"{target_name}({len(voter_ids)}票：{voter_names})")
+            votes_summary = "；".join(vote_parts) if vote_parts else "無有效票"
+
+            if r.eliminated_nickname:
+                role_label = "臥底" if r.eliminated_is_undercover else "平民"
+                outcome = f"淘汰 {r.eliminated_nickname}（揭曉身分：{role_label}）"
+            elif r.is_tie:
+                tie_names = "、".join(id_to_name.get(tid, tid) for tid in r.tie_candidates)
+                reason = f"（{r.no_elimination_reason}）" if r.no_elimination_reason else ""
+                outcome = f"平票（{tie_names}）未淘汰{reason}"
+            else:
+                reason = r.no_elimination_reason or "無人淘汰"
+                outcome = f"無人淘汰（{reason}）"
+
+            lines.append(f"[第{r.round_num}輪投票] {outcome}｜票型：{votes_summary}")
+        return lines
+
     async def decide_speech(
         self,
         engine: GameEngine,
@@ -118,6 +144,12 @@ class AIPlayerAgent:
         alive_pairs = [(p.id, p.nickname) for p in engine.alive_players]
         speech_history = self._format_speech_history(engine)
         own_thinking = self._format_own_thinking(engine, player.id)
+        round_results_history = self._format_round_results(engine)
+        all_prev_speeches = [s.content for s in engine.speeches if not s.is_timeout]
+        own_synonyms = (
+            engine.get_own_synonyms(player) if hasattr(engine, "get_own_synonyms") else []
+        )
+        id_to_name = {p.id: p.nickname for p in engine.players.values()}
 
         system_prompt, user_prompt = build_speech_prompts(
             nickname=player.nickname,
@@ -129,6 +161,10 @@ class AIPlayerAgent:
             speech_history=speech_history,
             own_past_thinking=own_thinking,
             is_tie_break=(engine.phase == GamePhase.TIE_BREAKING),
+            total_players=len(engine.players),
+            undercover_count=engine.config.undercover_count,
+            round_results_history=round_results_history,
+            own_synonyms=own_synonyms,
         )
 
         last_error = ""
@@ -151,6 +187,32 @@ class AIPlayerAgent:
                     model_override=model,
                 )
                 last_decision = decision
+
+                # 反誤判連鎖護欄（Programmatic Guardrail）
+                if len(all_prev_speeches) == 0 and decision.strategy == "active_deception":
+                    if attempt < 2:
+                        last_error = (
+                            "你是全場第一位發言者，尚無任何線索，嚴禁選擇 active_deception！"
+                            "請誠實描述自己的詞彙並將 self_suspicion_score 設為 <= 0.20"
+                        )
+                        continue
+                    decision.strategy = "safe_overlap"
+                    decision.self_suspicion_score = min(decision.self_suspicion_score, 0.2)
+                    decision.deception_intent = min(decision.deception_intent, 0.2)
+
+                if decision.strategy == "active_deception" and (
+                    decision.self_suspicion_score < 0.35
+                    or decision.suspected_civilian_word.strip() in ("", "尚無法判斷", my_word)
+                ):
+                    if attempt < 2:
+                        last_error = (
+                            "你的懷疑度過低或尚未推測出具體不同的平民詞，不可選擇 active_deception，"
+                            "請改用 honest_specific 或 safe_overlap"
+                        )
+                        continue
+                    decision.strategy = "safe_overlap"
+                    decision.deception_intent = min(decision.deception_intent, 0.3)
+
                 own_prev_speeches = [
                     s.content for s in engine.speeches if s.player_id == player.id and not s.is_timeout
                 ]
@@ -160,20 +222,24 @@ class AIPlayerAgent:
                     own_word=my_word,
                     suspected_other_word=decision.suspected_civilian_word,
                     previous_own_speeches=own_prev_speeches,
+                    own_synonyms=own_synonyms,
+                    previous_speeches=all_prev_speeches,
                     max_length=24,
                 )
                 if chosen is not None:
-                    # 修正句尾不自然的句號，並清除 thinking_summary 內殘留的 p_X 內部 ID
+                    # 修正句尾不自然的句號，並清除 thinking_summary / observed_clues 內殘留的 p_X 內部 ID 與簡體字
                     chosen = chosen.rstrip("。")
-                    id_to_name = {p.id: p.nickname for p in engine.players.values()}
                     decision.thinking_summary = replace_player_ids_with_nicknames(
                         to_traditional_chinese(decision.thinking_summary), id_to_name
                     )
                     decision.observed_clues = replace_player_ids_with_nicknames(
-                        decision.observed_clues, id_to_name
+                        to_traditional_chinese(decision.observed_clues), id_to_name
+                    )
+                    decision.suspected_civilian_word = to_traditional_chinese(
+                        decision.suspected_civilian_word
                     )
                     return decision, chosen
-                last_error = "所有候選句皆違反禁用詞或字數超過 24 字"
+                last_error = "所有候選句皆違反禁用詞、重複先前發言或字數超過 24 字"
             except LLMProviderError as exc:
                 last_error = str(exc)
 
@@ -188,26 +254,59 @@ class AIPlayerAgent:
             raw = await provider.generate_text(
                 fb_sys, fb_user, temperature=0.7, model_override=model
             )
-            cleaned = to_traditional_chinese(
-                raw.strip().strip("「」\"'").splitlines()[0].rstrip("。")
+            stripped_raw = raw.strip().strip("「」\"'")
+            first_line = stripped_raw.splitlines()[0] if stripped_raw else ""
+            cleaned = to_traditional_chinese(first_line.rstrip("。"))
+            ok, _ = validate_human_speech(
+                cleaned,
+                my_word,
+                own_synonyms=own_synonyms,
+                existing_speeches=all_prev_speeches,
+                max_length=24,
             )
-            ok, _ = validate_human_speech(cleaned, my_word, max_length=24)
             if ok:
                 fallback_speech = cleaned
         except Exception as exc:  # noqa: BLE001
             logger.warning("AI 降級純文字生成失敗，改用安全預設句：%s", exc)
 
-        if last_decision is not None:
-            return last_decision, fallback_speech
+        raw_thinking = (
+            last_decision.thinking_summary
+            if last_decision is not None and last_decision.thinking_summary.strip()
+            else "模型輸出格式異常，改採保守安全描述先撐過本輪。"
+        )
+        sanitized_thinking = replace_player_ids_with_nicknames(
+            to_traditional_chinese(raw_thinking), id_to_name
+        )
+        raw_clues = (
+            last_decision.observed_clues
+            if last_decision is not None and last_decision.observed_clues.strip()
+            else "（降級模式）"
+        )
+        sanitized_clues = replace_player_ids_with_nicknames(
+            to_traditional_chinese(raw_clues), id_to_name
+        )
+        raw_suspected = (
+            last_decision.suspected_civilian_word
+            if last_decision is not None and last_decision.suspected_civilian_word.strip()
+            else "尚無法判斷"
+        )
+        sanitized_suspected = to_traditional_chinese(raw_suspected)
+        suspicion_score = (
+            min(last_decision.self_suspicion_score, 0.2)
+            if (last_decision is not None and len(all_prev_speeches) == 0)
+            else (last_decision.self_suspicion_score if last_decision is not None else 0.2)
+        )
 
         synthetic = AISpeechDecision(
-            observed_clues="（降級模式）",
-            self_suspicion_score=0.5,
-            suspected_civilian_word=my_word,
-            suspected_undercover_ids=[],
+            observed_clues=sanitized_clues,
+            self_suspicion_score=suspicion_score,
+            suspected_civilian_word=sanitized_suspected,
+            suspected_undercover_ids=(
+                list(last_decision.suspected_undercover_ids) if last_decision is not None else []
+            ),
             strategy="safe_overlap",
-            deception_intent=0.3,
-            thinking_summary="模型輸出格式異常，改採保守安全描述先撐過本輪。",
+            deception_intent=0.2,
+            thinking_summary=sanitized_thinking,
             candidates=[fallback_speech],
             chosen_index=0,
         )
@@ -232,6 +331,7 @@ class AIPlayerAgent:
             speech_history=self._format_speech_history(engine),
             own_past_thinking=self._format_own_thinking(engine, player.id),
             is_tie_break=engine.is_tie_break_vote,
+            round_results_history=self._format_round_results(engine),
         )
 
         try:
@@ -266,6 +366,7 @@ class AIPlayerAgent:
             my_word=player.word or "",
             speech_history=self._format_speech_history(engine),
             own_past_thinking=self._format_own_thinking(engine, player.id),
+            round_results_history=self._format_round_results(engine),
         )
         try:
             return await provider.generate_structured(
@@ -320,14 +421,21 @@ class AIPlayerAgent:
 
         thinking_summary: str | None = None
         if player.is_ai:
-            matching_trace = next(
-                (
-                    t
-                    for t in reversed(engine.ai_traces)
-                    if t.player_id == player.id and t.round_num == speech.round_num
-                ),
-                None,
-            )
+            matching_trace = None
+            if speech.id is not None:
+                matching_trace = next(
+                    (t for t in reversed(engine.ai_traces) if t.speech_id == speech.id),
+                    None,
+                )
+            if matching_trace is None:
+                matching_trace = next(
+                    (
+                        t
+                        for t in reversed(engine.ai_traces)
+                        if t.player_id == player.id and t.round_num == speech.round_num
+                    ),
+                    None,
+                )
             if matching_trace is not None:
                 thinking_summary = matching_trace.decision.thinking_summary
 
@@ -381,8 +489,8 @@ class AIPlayerAgent:
             )
             try:
                 if not eng.headless:
-                    # 模擬短暫閱讀前面發言後，立即顯示輸入中狀態並開始背景推論
-                    await asyncio.sleep(0.8)
+                    # 模擬隨機短暫閱讀前面發言後，立即顯示輸入中狀態並開始背景推論
+                    await asyncio.sleep(self.rng.uniform(1.0, 2.2))
                     if eng.current_speaker_id != player.id:
                         return
                     if eng.ws_manager:
@@ -415,10 +523,7 @@ class AIPlayerAgent:
                     decision=decision,
                     final_speech=final_speech,
                 )
-                await eng.record_ai_trace(trace)
-                await eng.submit_speech(player.id, final_speech)
-                if eng.speeches and eng.speeches[-1].player_id == player.id:
-                    trace.speech_id = eng.speeches[-1].id
+                await eng.submit_speech(player.id, final_speech, ai_trace=trace)
             except asyncio.CancelledError:
                 return
             finally:

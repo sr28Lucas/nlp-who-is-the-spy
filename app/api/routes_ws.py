@@ -11,7 +11,7 @@ from pydantic import ValidationError
 
 from app.api.deps import AppContainer
 from app.core.game_engine import GameEngine, GameEngineError
-from app.models.schemas import ClientType, HostActionType, RoomConfig, WSEvent
+from app.models.schemas import ClientType, GamePhase, HostActionType, RoomConfig, WSEvent
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["ws"])
@@ -115,6 +115,25 @@ async def websocket_endpoint(
                 if msg_type == "PING":
                     await websocket.send_json({"type": "PONG", "payload": {}})
 
+                elif msg_type == "TYPING":
+                    if (
+                        parsed_type == ClientType.PLAYER
+                        and engine.phase in (GamePhase.SPEAKING, GamePhase.TIE_BREAKING)
+                        and engine.current_speaker_id == client_id
+                    ):
+                        speaker = engine.players.get(client_id)
+                        if speaker is not None:
+                            await container.ws_manager.broadcast(
+                                code,
+                                WSEvent(
+                                    type="PLAYER_TYPING",
+                                    payload={
+                                        "player_id": client_id,
+                                        "nickname": speaker.nickname,
+                                    },
+                                ),
+                            )
+
                 elif msg_type == "SUBMIT_SPEECH":
                     if parsed_type != ClientType.PLAYER:
                         raise GameEngineError("僅玩家可以送出發言")
@@ -182,6 +201,7 @@ async def websocket_endpoint(
     except WebSocketDisconnect:
         pass
     finally:
-        container.ws_manager.disconnect(code, websocket)
-        engine.set_connection_status(parsed_type, client_id, False)
-        await container.ws_manager.broadcast_state_snapshots(code, engine.build_state_snapshot)
+        removed = container.ws_manager.disconnect(code, websocket)
+        if removed is not None:
+            engine.set_connection_status(parsed_type, client_id, False)
+            await container.ws_manager.broadcast_state_snapshots(code, engine.build_state_snapshot)

@@ -139,9 +139,9 @@
     "id": "w18",
     "category": "生活",
     "civilian": "眼鏡",
-    "undercover": "隱形眼鏡",
-    "civilian_synonyms": ["近視眼鏡", "太陽眼鏡"],
-    "undercover_synonyms": ["隱眼", "日拋"]
+    "undercover": "墨鏡",
+    "civilian_synonyms": ["近視眼鏡", "老花眼鏡"],
+    "undercover_synonyms": ["太陽眼鏡", "墨鏡片"]
   },
   {
     "id": "w19",

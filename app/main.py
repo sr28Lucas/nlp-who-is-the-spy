@@ -53,6 +53,8 @@ def create_app(settings: Settings | None = None, *, enable_auto_warmup: bool = T
                 warmup_task.cancel()
             for code in list(container.room_manager.rooms.keys()):
                 container.room_manager.close_room(code)
+            if hasattr(container.llm_router, "aclose"):
+                await container.llm_router.aclose()
             await container.db.close()
 
     app = FastAPI(

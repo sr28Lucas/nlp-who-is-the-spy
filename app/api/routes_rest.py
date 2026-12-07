@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import secrets
 from typing import Any, Literal
@@ -11,7 +12,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from app.ai.llm_provider import AVAILABLE_MODELS, OllamaProvider
-from app.api.deps import ContainerDep
+from app.api.deps import AppContainer, ContainerDep
 from app.core.game_engine import SHARED_NICKNAME_POOL, GameEngineError
 from app.core.room_manager import detect_lan_ip, generate_qr_base64
 from app.models.schemas import ClientType, GamePhase, RoomConfig
@@ -38,16 +39,79 @@ class WarmupRequest(BaseModel):
     model: str | None = None
 
 
-@router.get("/health")
-async def health_check(container: ContainerDep) -> dict[str, Any]:
-    """系統健康檢查與模型暖機狀態（亦可供自動化測試腳本呼叫）。"""
+def _is_non_local_ip(raw_ip: str) -> bool:
+    candidate = raw_ip.split(",")[0].strip()
+    if not candidate:
+        return False
+    if candidate.startswith("[") and "]" in candidate:
+        candidate = candidate[1 : candidate.index("]")]
+    elif candidate.count(":") == 1 and "." in candidate:
+        candidate = candidate.split(":", 1)[0]
+    try:
+        addr = ipaddress.ip_address(candidate)
+    except ValueError:
+        return True
+    return not (addr.is_loopback or addr.is_private or addr.is_link_local)
+
+
+def _require_local_or_host(
+    request: Request,
+    container: AppContainer,
+    room_code: str | None = None,
+    token: str | None = None,
+) -> None:
+    """本機／區網直接放行；若經公開反向代理進入，則必須提供任一活躍房間之 Host Token。"""
+    forwarded_values = (
+        request.headers.get("cf-connecting-ip"),
+        request.headers.get("x-forwarded-for"),
+        request.headers.get("x-real-ip"),
+    )
+    is_public_proxied = any(val and _is_non_local_ip(val) for val in forwarded_values)
+    if not is_public_proxied:
+        return
+
+    auth_token = (
+        token
+        or request.headers.get("x-host-token")
+        or request.query_params.get("token")
+        or ""
+    )
+    if not auth_token:
+        raise HTTPException(
+            status_code=403,
+            detail="透過公開網路存取此管理端點需要有效的主持人權限 Token",
+        )
+
+    if room_code:
+        if container.room_manager.verify_token(room_code, ClientType.HOST, auth_token) == "host":
+            return
+    else:
+        for code in container.room_manager.rooms:
+            if container.room_manager.verify_token(code, ClientType.HOST, auth_token) == "host":
+                return
+
+    raise HTTPException(
+        status_code=403,
+        detail="透過公開網路存取此管理端點需要有效的主持人權限 Token",
+    )
+
+
+async def _get_ollama_health(container: AppContainer) -> dict[str, Any]:
+    if hasattr(container.llm_router, "get_ollama_health"):
+        return await container.llm_router.get_ollama_health()
     ollama_provider = OllamaProvider(
         base_url=container.settings.ollama_base_url,
         default_model=container.settings.ollama_model,
         num_ctx=container.settings.ollama_num_ctx,
         keep_alive=container.settings.ollama_keep_alive,
     )
-    ollama_info = await ollama_provider.check_health()
+    return await ollama_provider.check_health()
+
+
+@router.get("/health")
+async def health_check(container: ContainerDep) -> dict[str, Any]:
+    """系統健康檢查與模型暖機狀態（亦可供自動化測試腳本呼叫）。"""
+    ollama_info = await _get_ollama_health(container)
     port = container.settings.app_port
     lan_ip = detect_lan_ip()
     return {
@@ -65,9 +129,13 @@ async def health_check(container: ContainerDep) -> dict[str, Any]:
 @router.post("/llm/warmup")
 async def warmup_llm(
     payload: WarmupRequest,
+    request: Request,
     container: ContainerDep,
+    x_host_token: str | None = Header(default=None),
+    token: str | None = Query(default=None),
 ) -> dict[str, Any]:
     """主動預熱 Ollama 本地模型至 VRAM，避免開局首輪超時。"""
+    _require_local_or_host(request, container, token=x_host_token or token)
     return await container.llm_router.warmup_ollama(model_override=payload.model)
 
 
@@ -91,10 +159,14 @@ async def get_random_nickname(
 
 @router.get("/history")
 async def list_game_history(
+    request: Request,
     container: ContainerDep,
     limit: int = Query(default=30, ge=1, le=200),
+    x_host_token: str | None = Header(default=None),
+    token: str | None = Query(default=None),
 ) -> dict[str, Any]:
     """列出已歸檔的歷史對局紀錄（供事後分析與報告匯出）。"""
+    _require_local_or_host(request, container, token=x_host_token or token)
     archives = await container.db.list_game_archives(limit=limit)
     return {"archives": archives}
 
@@ -102,8 +174,12 @@ async def list_game_history(
 @router.get("/history/{archive_id}")
 async def get_game_history_detail(
     archive_id: str,
+    request: Request,
     container: ContainerDep,
+    x_host_token: str | None = Header(default=None),
+    token: str | None = Query(default=None),
 ) -> dict[str, Any]:
+    _require_local_or_host(request, container, token=x_host_token or token)
     archive = await container.db.get_game_archive(archive_id)
     if archive is None:
         raise HTTPException(status_code=404, detail="找不到此歷史對局紀錄")
@@ -115,11 +191,7 @@ async def list_words_and_models(
     container: ContainerDep,
 ) -> dict[str, Any]:
     # 動態查詢本機 Ollama 已安裝模型，避免選單列出未下載的模型導致呼叫失敗
-    ollama_provider = OllamaProvider(
-        base_url=container.settings.ollama_base_url,
-        default_model=container.settings.ollama_model,
-    )
-    health = await ollama_provider.check_health()
+    health = await _get_ollama_health(container)
     installed_ollama = [m for m in health.get("models", []) if m]
     if installed_ollama:
         ollama_options = [

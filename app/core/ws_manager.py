@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -70,6 +71,27 @@ class ConnectionManager:
 
     def get_connections(self, room_code: str) -> list[ClientConnection]:
         return list(self._rooms.get(room_code, []))
+
+    async def close_client(
+        self,
+        room_code: str,
+        client_type: ClientType,
+        client_id: str,
+        *,
+        code: int = 4003,
+        reason: str = "",
+    ) -> None:
+        """主動移除並關閉指定客戶端的 WebSocket 連線（例如被主持人移出房間）。"""
+        targets = [
+            conn
+            for conn in self.get_connections(room_code)
+            if conn.client_type == client_type and conn.client_id == client_id
+        ]
+        for conn in targets:
+            self.disconnect(room_code, conn.websocket)
+            if hasattr(conn.websocket, "close"):
+                with suppress(Exception):
+                    await conn.websocket.close(code=code, reason=reason)
 
     async def send_to_client(self, room_code: str, client_id: str, event: WSEvent) -> None:
         payload = event.model_dump(mode="json")

@@ -291,6 +291,7 @@ class AITraceRecord(BaseModel):
     round_num: int
     player_id: str
     speech_id: int | None = None
+    is_tie_break: bool = False
     decision: AISpeechDecision
     final_speech: str
     created_at: str = Field(default_factory=utc_now_iso)

@@ -25,12 +25,12 @@ AVAILABLE_MODELS: dict[str, list[dict[str, str]]] = {
         {"id": "qwen2.5:7b", "label": "Ollama · Qwen 2.5 7B"},
     ],
     "gemini": [
-        {"id": "gemini-3.5-flash-lite", "label": "Gemini 3.5 Flash-Lite（免費首選 · 實測 ~1.7s）"},
-        {"id": "gemini-3.1-flash-lite", "label": "Gemini 3.1 Flash-Lite（探測首選 · 實測 ~2.1s）"},
-        {"id": "gemini-3.6-flash", "label": "Gemini 3.6 Flash（進階推理 · 實測 ~1.7s）"},
-        {"id": "gemma-4-26b-a4b-it", "label": "Gemma 4 26B MoE（全免費 · 較慢偶有排隊）"},
-        {"id": "gemini-3.8-flash", "label": "Gemini 3.8 Flash（尖峰易 503，自動降級）"},
-        {"id": "gemini-4-hydrogen", "label": "Gemini 4 Hydrogen（尖峰易 503，自動降級）"},
+        {"id": "gemini-3.5-flash-lite", "label": "Gemini 3.5 Flash-Lite（免費主力 · 快速穩定）"},
+        {"id": "gemini-3.1-flash-lite", "label": "Gemini 3.1 Flash-Lite（探測與備援主力）"},
+        {"id": "gemini-4-argon", "label": "Gemini 4 Argon（均衡高智商推理）"},
+        {"id": "gemini-4-hydrogen", "label": "Gemini 4 Hydrogen（高階推理，遇 503 自動降級）"},
+        {"id": "gemma-4-31b-it", "label": "Gemma 4 31B（全免費開源高階）"},
+        {"id": "gemma-4-26b-a4b-it", "label": "Gemma 4 26B MoE（全免費 · 偶有排隊）"},
     ],
 }
 
@@ -130,7 +130,7 @@ class GeminiProvider(BaseLLMProvider):
                 "input": user_prompt,
                 "generation_config": {"temperature": temperature},
                 "store": False,
-                "timeout": 18.0,
+                "timeout": 25.0,
             }
             if json_schema is not None:
                 kwargs["response_format"] = {
@@ -140,9 +140,15 @@ class GeminiProvider(BaseLLMProvider):
                 }
             interaction = await asyncio.wait_for(
                 self.client.aio.interactions.create(**kwargs),
-                timeout=18.0,
+                timeout=25.0,
             )
             return interaction.output_text or ""
+
+    @staticmethod
+    def _choose_fallback_model(model: str) -> str:
+        if model == "gemini-3.5-flash-lite":
+            return "gemini-3.1-flash-lite"
+        return "gemini-3.5-flash-lite"
 
     async def generate_structured(
         self,
@@ -164,27 +170,24 @@ class GeminiProvider(BaseLLMProvider):
                 temperature=temperature,
             )
             return schema.model_validate_json(extract_json_payload(raw_text))
-        except Exception as first_exc:
-            # 遇 503/429 或慢速模型（如 Gemma 4 / Hydrogen）超時時，自動降級為最穩定的 gemini-3.5-flash-lite 救場
-            fallback_model = "gemini-3.5-flash-lite"
-            if model != fallback_model:
-                try:
-                    raw_text = await self._call_interactions(
-                        model=fallback_model,
-                        system_prompt=system_prompt,
-                        user_prompt=user_prompt,
-                        json_schema=json_schema,
-                        temperature=temperature,
-                    )
-                    return schema.model_validate_json(extract_json_payload(raw_text))
-                except Exception as fallback_exc:
-                    raise LLMProviderError(
-                        f"Gemini ({model} 失敗且降級 {fallback_model} 亦失敗)："
-                        f"{type(fallback_exc).__name__}: {fallback_exc}"
-                    ) from fallback_exc
-            raise LLMProviderError(
-                f"Gemini ({model}) 結構化輸出失敗：{type(first_exc).__name__}: {first_exc}"
-            ) from first_exc
+        except Exception:  # noqa: BLE001
+            # 雙向備援與短暫退避重試：避免單一主力模型短暫 503/429 直接失敗
+            fallback_model = self._choose_fallback_model(model)
+            await asyncio.sleep(1.2)
+            try:
+                raw_text = await self._call_interactions(
+                    model=fallback_model,
+                    system_prompt=system_prompt,
+                    user_prompt=user_prompt,
+                    json_schema=json_schema,
+                    temperature=temperature,
+                )
+                return schema.model_validate_json(extract_json_payload(raw_text))
+            except Exception as fallback_exc:
+                raise LLMProviderError(
+                    f"Gemini ({model} 失敗且降級 {fallback_model} 亦失敗)："
+                    f"{type(fallback_exc).__name__}: {fallback_exc}"
+                ) from fallback_exc
 
     async def generate_text(
         self,
@@ -204,25 +207,23 @@ class GeminiProvider(BaseLLMProvider):
                 temperature=temperature,
             )
             return _THINK_BLOCK_RE.sub("", raw).strip()
-        except Exception as exc:
-            fallback_model = "gemini-3.5-flash-lite"
-            if model != fallback_model:
-                try:
-                    raw = await self._call_interactions(
-                        model=fallback_model,
-                        system_prompt=system_prompt,
-                        user_prompt=user_prompt,
-                        json_schema=None,
-                        temperature=temperature,
-                    )
-                    return _THINK_BLOCK_RE.sub("", raw).strip()
-                except Exception as fallback_exc:
-                    raise LLMProviderError(
-                        f"Gemini ({model} 降級失敗)：{type(fallback_exc).__name__}: {fallback_exc}"
-                    ) from fallback_exc
-            raise LLMProviderError(
-                f"Gemini ({model}) 文字生成失敗：{type(exc).__name__}: {exc}"
-            ) from exc
+        except Exception:  # noqa: BLE001
+            fallback_model = self._choose_fallback_model(model)
+            await asyncio.sleep(1.2)
+            try:
+                raw = await self._call_interactions(
+                    model=fallback_model,
+                    system_prompt=system_prompt,
+                    user_prompt=user_prompt,
+                    json_schema=None,
+                    temperature=temperature,
+                )
+                return _THINK_BLOCK_RE.sub("", raw).strip()
+            except Exception as fallback_exc:
+                raise LLMProviderError(
+                    f"Gemini ({model} 降級 {fallback_model} 失敗)："
+                    f"{type(fallback_exc).__name__}: {fallback_exc}"
+                ) from fallback_exc
 
 
 class OllamaProvider(BaseLLMProvider):
@@ -243,13 +244,27 @@ class OllamaProvider(BaseLLMProvider):
         self.timeout_sec = timeout_sec
         self.num_ctx = num_ctx
         self.keep_alive = keep_alive
+        self._client: httpx.AsyncClient | None = None
+        self._health_cache: dict[str, Any] | None = None
+        self._health_cache_ts: float = 0.0
+        self._health_cache_ttl: float = 10.0
+
+    def _get_client(self) -> httpx.AsyncClient:
+        if self._client is None or self._client.is_closed:
+            self._client = httpx.AsyncClient(timeout=self.timeout_sec)
+        return self._client
+
+    async def aclose(self) -> None:
+        if self._client is not None and not self._client.is_closed:
+            await self._client.aclose()
+        self._client = None
 
     async def _post_chat(self, payload: dict[str, Any]) -> str:
         url = f"{self.base_url}/api/chat"
-        async with httpx.AsyncClient(timeout=self.timeout_sec) as client:
-            resp = await client.post(url, json=payload)
-            resp.raise_for_status()
-            data = resp.json()
+        client = self._get_client()
+        resp = await client.post(url, json=payload)
+        resp.raise_for_status()
+        data = resp.json()
         message = data.get("message") or {}
         return str(message.get("content") or "")
 
@@ -286,14 +301,23 @@ class OllamaProvider(BaseLLMProvider):
             }
 
     async def check_health(self) -> dict[str, Any]:
+        now = time.monotonic()
+        if (
+            self._health_cache is not None
+            and (now - self._health_cache_ts) < self._health_cache_ttl
+        ):
+            return dict(self._health_cache)
         try:
-            async with httpx.AsyncClient(timeout=5.0) as client:
-                resp = await client.get(f"{self.base_url}/api/tags")
-                resp.raise_for_status()
-                models = [m.get("name", "") for m in resp.json().get("models", [])]
-            return {"reachable": True, "models": models}
+            client = self._get_client()
+            resp = await client.get(f"{self.base_url}/api/tags", timeout=5.0)
+            resp.raise_for_status()
+            models = [m.get("name", "") for m in resp.json().get("models", [])]
+            result: dict[str, Any] = {"reachable": True, "models": models}
         except Exception as exc:  # noqa: BLE001
-            return {"reachable": False, "models": [], "error": str(exc)}
+            result = {"reachable": False, "models": [], "error": str(exc)}
+        self._health_cache = result
+        self._health_cache_ts = time.monotonic()
+        return dict(result)
 
     async def generate_structured(
         self,
@@ -357,7 +381,7 @@ class LLMRouter:
 
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
-        self._cache: dict[tuple[str, str], BaseLLMProvider] = {}
+        self._cache: dict[str, BaseLLMProvider] = {}
         self.warmup_status: dict[str, Any] = {
             "status": "idle",
             "model": self.settings.ollama_model,
@@ -397,21 +421,38 @@ class LLMRouter:
                 else self.settings.ollama_model
             )
 
-        key = (provider_name, model_name)
-        if key not in self._cache:
+        if provider_name not in self._cache:
             if provider_name == "gemini":
-                self._cache[key] = GeminiProvider(
+                self._cache[provider_name] = GeminiProvider(
                     api_key=self.settings.gemini_api_key,
-                    default_model=model_name,
+                    default_model=self.settings.gemini_model,
                 )
             else:
-                self._cache[key] = OllamaProvider(
+                self._cache[provider_name] = OllamaProvider(
                     base_url=self.settings.ollama_base_url,
-                    default_model=model_name,
+                    default_model=self.settings.ollama_model,
                     num_ctx=self.settings.ollama_num_ctx,
                     keep_alive=self.settings.ollama_keep_alive,
                 )
-        return self._cache[key], model_name
+        return self._cache[provider_name], model_name
+
+    async def get_ollama_health(self) -> dict[str, Any]:
+        provider = self._cache.get("ollama")
+        if not isinstance(provider, OllamaProvider):
+            provider = OllamaProvider(
+                base_url=self.settings.ollama_base_url,
+                default_model=self.settings.ollama_model,
+                num_ctx=self.settings.ollama_num_ctx,
+                keep_alive=self.settings.ollama_keep_alive,
+            )
+            self._cache["ollama"] = provider
+        return await provider.check_health()
+
+    async def aclose(self) -> None:
+        for provider in list(self._cache.values()):
+            close_fn = getattr(provider, "aclose", None)
+            if callable(close_fn):
+                await close_fn()
 
     async def warmup_ollama(self, model_override: str | None = None) -> dict[str, Any]:
         provider, model_name = self.get_provider(

@@ -4,7 +4,38 @@ from __future__ import annotations
 
 import re
 
-# 常見簡體→台灣繁體轉換表（供正規化比對與 AI 輸出繁體淨化）
+# 詞組層級的大陸用語／歧義簡體詞轉換（優先於單字表，避免「前面」「卡路里」等誤轉）
+_PHRASE_S2T: tuple[tuple[str, str], ...] = (
+    ("泡面", "泡麵"),
+    ("拉面", "拉麵"),
+    ("速食面", "速食麵"),
+    ("方便面", "泡麵"),
+    ("干面", "乾麵"),
+    ("汤面", "湯麵"),
+    ("面条", "麵條"),
+    ("面包", "麵包"),
+    ("意大利面", "義大利麵"),
+    ("视频", "影片"),
+    ("視頻", "影片"),
+    ("软件", "軟體"),
+    ("軟件", "軟體"),
+    ("小料", "配料"),
+    ("酸奶", "優格"),
+    ("冰激凌", "冰淇淋"),
+    ("早高峰", "上班尖峰"),
+    ("晚高峰", "下班尖峰"),
+    ("外卖", "外送"),
+    ("充电宝", "行動電源"),
+    ("打车", "叫車"),
+    ("公交", "公車"),
+    ("地铁", "捷運"),
+    ("屏幕", "螢幕"),
+    ("网络", "網路"),
+    ("信息", "資訊"),
+    ("质量", "品質"),
+)
+
+# 常見一對一無歧義簡體→台灣繁體轉換表（嚴格排除「面／里／干／后／发／台／只／系／松／准」等一對多字）
 _S2T_MAP = str.maketrans(
     {
         "浆": "漿",
@@ -20,7 +51,6 @@ _S2T_MAP = str.maketrans(
         "饺": "餃",
         "锅": "鍋",
         "贴": "貼",
-        "面": "麵",
         "卤": "滷",
         "鸡": "雞",
         "饭": "飯",
@@ -67,7 +97,6 @@ _S2T_MAP = str.maketrans(
         "时": "時",
         "买": "買",
         "卖": "賣",
-        "里": "裡",
         "种": "種",
         "经": "經",
         "过": "過",
@@ -122,21 +151,96 @@ _S2T_MAP = str.maketrans(
         "件": "件",
         "价": "價",
         "钱": "錢",
+        "频": "頻",
+        "软": "軟",
+        "网": "網",
+        "络": "絡",
+        "号": "號",
+        "剧": "劇",
+        "画": "畫",
+        "写": "寫",
+        "读": "讀",
+        "区": "區",
+        "线": "線",
+        "戏": "戲",
+        "园": "園",
+        "鱼": "魚",
+        "鸟": "鳥",
+        "鸭": "鴨",
+        "猪": "豬",
+        "虾": "蝦",
+        "盐": "鹽",
+        "酱": "醬",
+        "袜": "襪",
+        "裤": "褲",
+        "柜": "櫃",
+        "灯": "燈",
+        "墙": "牆",
+        "锁": "鎖",
+        "钥": "鑰",
+        "纸": "紙",
+        "笔": "筆",
+        "页": "頁",
+        "词": "詞",
+        "语": "語",
+        "问": "問",
+        "级": "級",
+        "组": "組",
+        "队": "隊",
+        "员": "員",
+        "师": "師",
+        "么": "麼",
+        "为": "為",
+        "虽": "雖",
+        "与": "與",
+        "将": "將",
+        "刚": "剛",
+        "蛮": "蠻",
+        "极": "極",
+        "须": "須",
+        "认": "認",
+        "识": "識",
+        "记": "記",
+        "够": "夠",
+        "许": "許",
+        "愿": "願",
+        "担": "擔",
+        "忧": "憂",
+        "烦": "煩",
+        "闷": "悶",
+        "无": "無",
+        "闹": "鬧",
+        "静": "靜",
+        "稳": "穩",
+        "确": "確",
+        "伪": "偽",
+        "骗": "騙",
+        "瞒": "瞞",
+        "谎": "謊",
+        "怀": "懷",
+        "赖": "賴",
+        "帮": "幫",
+        "护": "護",
+        "挡": "擋",
+        "显": "顯",
+        "转": "轉",
+        "乐": "樂",
     }
 )
 
 
 def to_traditional_chinese(text: str) -> str:
     """將模型偶發輸出的常見簡體字與大陸用語淨化為台灣繁體口語。"""
-    converted = text.translate(_S2T_MAP)
-    for src, dst in (("小料", "配料"), ("酸奶", "優格"), ("視頻", "影片"), ("軟件", "軟體")):
+    converted = text
+    for src, dst in _PHRASE_S2T:
         converted = converted.replace(src, dst)
-    return converted
+    return converted.translate(_S2T_MAP)
+
 
 _STRIP_PATTERN = re.compile(
     r"[\s\u200b\u200c\u200d\ufeff\u3000`~!@#$%^&*()\-_=+\[\]{}\\|;:'\",.<>/?，。！？、；：「」『』（）【】《》—…～·]+"
 )
-_PLAYER_ID_RE = re.compile(r"\b[pP]_(\d+)\b")
+_PLAYER_ID_RE = re.compile(r"(?<![A-Za-z0-9_])[pP]_(\d+)(?![0-9])")
 
 
 def replace_player_ids_with_nicknames(text: str, id_to_name: dict[str, str]) -> str:
@@ -154,19 +258,34 @@ def replace_player_ids_with_nicknames(text: str, id_to_name: dict[str, str]) -> 
 def normalize_text(text: str) -> str:
     """移除空白與標點、轉小寫並做基本繁簡標準化。"""
     cleaned = _STRIP_PATTERN.sub("", text).lower()
-    return cleaned.translate(_S2T_MAP)
+    return to_traditional_chinese(cleaned)
+
+
+def char_bigram_jaccard(a: str, b: str) -> float:
+    """計算兩段正規化文字的字元 2-gram Jaccard 相似度（短於 3 字回傳 0.0）。"""
+    norm_a = normalize_text(a)
+    norm_b = normalize_text(b)
+    if len(norm_a) < 3 or len(norm_b) < 3:
+        return 0.0
+    bigrams_a = {norm_a[i : i + 2] for i in range(len(norm_a) - 1)}
+    bigrams_b = {norm_b[i : i + 2] for i in range(len(norm_b) - 1)}
+    union = bigrams_a | bigrams_b
+    if not union:
+        return 0.0
+    return len(bigrams_a & bigrams_b) / len(union)
 
 
 def validate_human_speech(
     speech: str,
     own_word: str,
     *,
+    own_synonyms: list[str] | None = None,
     existing_speeches: list[str] | None = None,
     max_length: int = 80,
 ) -> tuple[bool, str | None]:
-    """檢查真人發言是否合規（空字串、超長、含自己詞彙、重複先前發言）。
+    """檢查真人發言是否合規（空字串、超長、含自己詞彙或別稱、重複先前發言）。
 
-    為避免側信道洩漏對方詞彙，僅檢查是否包含玩家自己持有的詞彙 (own_word)。
+    為避免側信道洩漏對方詞彙，僅檢查是否包含玩家自己持有的詞彙 (own_word) 與其同義詞。
     """
     stripped = speech.strip()
     if not stripped:
@@ -183,6 +302,12 @@ def validate_human_speech(
     if norm_word and norm_word in norm_speech:
         return False, "發言不可直接包含你的詞彙！"
 
+    if own_synonyms:
+        for syn in own_synonyms:
+            norm_syn = normalize_text(syn)
+            if norm_syn and norm_syn in norm_speech:
+                return False, "發言不可直接包含你的詞彙或常見別稱！"
+
     if existing_speeches:
         prev_norms = {normalize_text(s) for s in existing_speeches if normalize_text(s)}
         if norm_speech in prev_norms:
@@ -197,11 +322,16 @@ def filter_ai_candidates(
     own_word: str,
     suspected_other_word: str | None = None,
     previous_own_speeches: list[str] | None = None,
+    *,
+    own_synonyms: list[str] | None = None,
+    previous_speeches: list[str] | None = None,
     max_length: int = 24,
+    max_jaccard: float = 0.50,
 ) -> str | None:
-    """從 AI 候選句中選出第一句合規、不越界且不重複自己先前發言的句子。
+    """從 AI 候選句中選出第一句合規、不越界且不重複先前發言的句子。
 
-    優先檢查 chosen_index，若不合規則依序檢查其餘候選句。
+    優先檢查 chosen_index，若不合規則依序檢查其餘候選句；
+    與先前發言完全重複或 2-gram Jaccard >= max_jaccard 時會降級為備選，優先挑出新角度句子。
     """
     if not candidates:
         return None
@@ -214,8 +344,11 @@ def filter_ai_candidates(
             ordered_indices.append(idx)
 
     norm_own = normalize_text(own_word)
+    norm_synonyms = [n for s in (own_synonyms or []) if (n := normalize_text(s))]
     norm_other = normalize_text(suspected_other_word) if suspected_other_word else ""
-    prev_norms = {normalize_text(s) for s in (previous_own_speeches or []) if normalize_text(s)}
+    merged_previous = list(previous_own_speeches or []) + list(previous_speeches or [])
+    prev_norms = [n for s in merged_previous if (n := normalize_text(s))]
+    prev_norm_set = set(prev_norms)
 
     fallback_valid: str | None = None
 
@@ -228,9 +361,14 @@ def filter_ai_candidates(
             continue
         if norm_own and norm_own in norm_text:
             continue
+        if any(syn in norm_text for syn in norm_synonyms):
+            continue
         if norm_other and norm_other != norm_own and norm_other in norm_text:
             continue
-        if norm_text in prev_norms:
+        is_duplicate = norm_text in prev_norm_set or any(
+            char_bigram_jaccard(norm_text, prev_n) >= max_jaccard for prev_n in prev_norms
+        )
+        if is_duplicate:
             if fallback_valid is None:
                 fallback_valid = text
             continue

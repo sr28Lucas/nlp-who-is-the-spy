@@ -16,6 +16,9 @@ if (initialToken) {
   session = { ...session, role: "host", host_token: initialToken };
   saveSession(roomCode, session);
 }
+if (window.location.search.includes("token=")) {
+  window.history.replaceState({}, "", window.location.pathname);
+}
 
 const hostToken = session.host_token || "";
 const projectorToken = session.projector_token || hostToken;
@@ -39,6 +42,7 @@ const els = {
   lobbySetupDetails: document.getElementById("lobbySetupDetails"),
   setupLockBadge: document.getElementById("setupLockBadge"),
   configForm: document.getElementById("configForm"),
+  applyDemoPresetBtn: document.getElementById("applyDemoPresetBtn"),
   cfgTotalPlayers: document.getElementById("cfgTotalPlayers"),
   cfgAiCount: document.getElementById("cfgAiCount"),
   cfgUndercoverCount: document.getElementById("cfgUndercoverCount"),
@@ -67,6 +71,10 @@ let lastPhase = null;
 let aiBusyInfo = null;
 let joinUrl = "";
 let toastTimer = null;
+let metaLoaded = false;
+let formInitializedFromState = false;
+let lastSyncedConfigJson = null;
+let pendingConfigUpdate = false;
 
 function showToast(msg, isError = false) {
   els.toastBar.textContent = msg;
@@ -85,6 +93,40 @@ function updateDeceptionText(val) {
   els.deceptionLabel.textContent = `${pct}% · ${tag}`;
 }
 els.cfgDeception.addEventListener("input", () => updateDeceptionText(els.cfgDeception.value));
+
+function syncConfigFormFromState(cfg) {
+  if (!cfg) return;
+  if (cfg.total_players != null) els.cfgTotalPlayers.value = cfg.total_players;
+  if (cfg.ai_count != null) els.cfgAiCount.value = cfg.ai_count;
+  if (cfg.undercover_count != null) els.cfgUndercoverCount.value = cfg.undercover_count;
+  if (cfg.camp_mode) els.cfgCampMode.value = cfg.camp_mode;
+  if (cfg.speak_timeout_sec != null) els.cfgSpeakTimeout.value = cfg.speak_timeout_sec;
+  if (cfg.deception_level != null) {
+    const pct = Math.round(Number(cfg.deception_level) * 100);
+    els.cfgDeception.value = pct;
+    updateDeceptionText(pct);
+  }
+  els.cfgCustomCiv.value = cfg.custom_civilian_word || "";
+  els.cfgCustomSpy.value = cfg.custom_undercover_word || "";
+  if (cfg.enable_guess_word != null) {
+    els.cfgGuessWord.checked = Boolean(cfg.enable_guess_word);
+  }
+  if (metaLoaded) {
+    els.cfgWordPair.value = cfg.word_pair_id || "";
+    if (cfg.llm_provider && cfg.llm_model) {
+      const val = `${cfg.llm_provider}|${cfg.llm_model}`;
+      if ([...els.cfgPlayerModel.options].some((o) => o.value === val)) {
+        els.cfgPlayerModel.value = val;
+      }
+    }
+    if (cfg.analyzer_provider && cfg.analyzer_model) {
+      const val = `${cfg.analyzer_provider}|${cfg.analyzer_model}`;
+      if ([...els.cfgAnalyzerModel.options].some((o) => o.value === val)) {
+        els.cfgAnalyzerModel.value = val;
+      }
+    }
+  }
+}
 
 function renderWarmupBadge(warmup) {
   if (!warmup) return;
@@ -173,6 +215,10 @@ async function loadMetaAndQr() {
       };
       fillModels(els.cfgPlayerModel, data.defaults.llm_provider, data.defaults.llm_model);
       fillModels(els.cfgAnalyzerModel, data.defaults.analyzer_provider, data.defaults.analyzer_model);
+      metaLoaded = true;
+      if (state?.config) {
+        syncConfigFormFromState(state.config);
+      }
     }
     if (qrResp.ok) {
       const qr = await qrResp.json();
@@ -203,8 +249,32 @@ els.openProjectorBtn.addEventListener("click", () => {
 els.updateQrBtn.addEventListener("click", () => {
   const url = els.publicUrlInput.value.trim();
   if (!url) return;
-  wsClient.send("HOST_UPDATE_CONFIG", { public_base_url: url });
-  showToast("已更新 QR Code 對外網址並同步至投影幕！");
+  const sent = wsClient.send("HOST_UPDATE_CONFIG", { public_base_url: url });
+  if (!sent) {
+    showToast("連線中斷，QR Code 網址尚未更新，請稍後重試", true);
+    return;
+  }
+  showToast("已送出 QR Code 對外網址更新並同步至投影幕！");
+});
+
+els.applyDemoPresetBtn?.addEventListener("click", () => {
+  els.cfgTotalPlayers.value = 6;
+  els.cfgAiCount.value = 2;
+  els.cfgUndercoverCount.value = 1;
+  els.cfgCampMode.value = "guarantee_ai_undercover";
+  els.cfgDeception.value = 65;
+  updateDeceptionText(65);
+  els.cfgGuessWord.checked = true;
+
+  const preferredPlayerModel = "gemini|gemini-3.5-flash-lite";
+  const preferredAnalyzerModel = "gemini|gemini-3.1-flash-lite";
+  if ([...els.cfgPlayerModel.options].some((o) => o.value === preferredPlayerModel)) {
+    els.cfgPlayerModel.value = preferredPlayerModel;
+  }
+  if ([...els.cfgAnalyzerModel.options].some((o) => o.value === preferredAnalyzerModel)) {
+    els.cfgAnalyzerModel.value = preferredAnalyzerModel;
+  }
+  els.configForm.requestSubmit();
 });
 
 els.configForm.addEventListener("submit", (e) => {
@@ -212,7 +282,7 @@ els.configForm.addEventListener("submit", (e) => {
   const [llm_provider, llm_model] = (els.cfgPlayerModel.value || "|").split("|");
   const [analyzer_provider, analyzer_model] = (els.cfgAnalyzerModel.value || "|").split("|");
 
-  wsClient.send("HOST_UPDATE_CONFIG", {
+  const sent = wsClient.send("HOST_UPDATE_CONFIG", {
     total_players: Number(els.cfgTotalPlayers.value),
     ai_count: Number(els.cfgAiCount.value),
     undercover_count: Number(els.cfgUndercoverCount.value),
@@ -228,7 +298,11 @@ els.configForm.addEventListener("submit", (e) => {
     analyzer_provider: analyzer_provider || null,
     analyzer_model: analyzer_model || null,
   });
-  showToast("已套用最新房間設定！");
+  if (!sent) {
+    showToast("連線中斷，設定尚未送出，請稍後重試", true);
+    return;
+  }
+  pendingConfigUpdate = true;
 });
 
 document.querySelectorAll(".host-action-btn").forEach((btn) => {
@@ -427,7 +501,9 @@ function render() {
       .map((sp) => {
         const player = state.players.find((x) => x.id === sp.player_id);
         const trace = traces.find(
-          (t) => t.player_id === sp.player_id && t.round_num === sp.round_num && t.final_speech === sp.content
+          (t) =>
+            (t.speech_id != null && t.speech_id === sp.id) ||
+            (t.player_id === sp.player_id && t.round_num === sp.round_num && t.final_speech === sp.content)
         );
         const spScores = scores.filter((s) => s.speech_id === sp.id);
         const scoreBadges = spScores
@@ -451,7 +527,7 @@ function render() {
           <div class="rounded-2xl p-3.5 bg-slate-950 border border-slate-800">
             <div class="flex items-center justify-between gap-2 flex-wrap">
               <div class="text-xs font-bold">
-                <span class="text-slate-400">第 ${sp.round_num} 輪</span>
+                <span class="text-slate-400">第 ${sp.round_num} 輪</span>${sp.is_tie_break ? `<span class="ml-1 px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px] font-black">· PK</span>` : ""}
                 <span class="ml-1.5 text-sky-300">${escapeHtml(sp.nickname)}</span>
                 <span class="ml-1 text-[11px] ${player?.is_ai ? "text-fuchsia-300" : "text-slate-500"}">(${player?.is_ai ? "AI" : "真人"})</span>
               </div>
@@ -508,6 +584,21 @@ const wsClient = new GameWSClient({
     if (msg.type === "FULL_STATE_SYNC") {
       state = msg.payload;
       aiBusyInfo = state.ai_busy_info || null;
+      if (state.config) {
+        const cfgJson = JSON.stringify(state.config);
+        const isEditingForm = els.configForm.contains(document.activeElement);
+        if (pendingConfigUpdate) {
+          pendingConfigUpdate = false;
+          syncConfigFormFromState(state.config);
+          formInitializedFromState = true;
+          lastSyncedConfigJson = cfgJson;
+          showToast("已套用最新房間設定！");
+        } else if (!formInitializedFromState || (cfgJson !== lastSyncedConfigJson && !isEditingForm)) {
+          syncConfigFormFromState(state.config);
+          formInitializedFromState = true;
+          lastSyncedConfigJson = cfgJson;
+        }
+      }
       render();
     } else if (msg.type === "AI_STATUS") {
       aiBusyInfo = msg.payload?.status === "thinking" ? msg.payload : null;
@@ -516,6 +607,7 @@ const wsClient = new GameWSClient({
       els.joinUrlText.textContent = joinUrl;
       els.qrImg.src = msg.payload.qr_base64;
     } else if (msg.type === "ERROR") {
+      pendingConfigUpdate = false;
       showToast(msg.payload.message || "操作失敗", true);
     }
   },

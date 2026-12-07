@@ -34,9 +34,18 @@ const els = {
 let state = null;
 let selectedIds = new Set();
 let toastTimer = null;
+let typingClearTimer = null;
+let lastSpeakerId = null;
+let lastPhase = null;
 let lockedRoundNum = null;
 let editingLockedRound = false;
 let submittedFinalLocally = false;
+
+function clearTypingBanner() {
+  clearTimeout(typingClearTimer);
+  typingClearTimer = null;
+  els.typingBanner.classList.add("hidden");
+}
 
 function showToast(msg, isError = false) {
   els.toastBar.textContent = msg;
@@ -50,7 +59,12 @@ function showToast(msg, isError = false) {
 function render() {
   if (!state) return;
   const aliveCount = state.players.filter((p) => p.is_alive).length;
-  els.specHeaderSub.textContent = `${session.nickname} · 存活 ${aliveCount}/${state.players.length} · 觀眾 ${state.spectator_count} 人`;
+  if (state.phase === "LOBBY" && state.lobby_anonymized) {
+    const maxHumans = state.config_public?.max_human_slots ?? state.config_public?.total_players ?? state.players.length;
+    els.specHeaderSub.textContent = `${session.nickname} · 已就緒 ${state.players.length}/${maxHumans} · 觀眾 ${state.spectator_count} 人`;
+  } else {
+    els.specHeaderSub.textContent = `${session.nickname} · 存活 ${aliveCount}/${state.players.length} · 觀眾 ${state.spectator_count} 人`;
+  }
   els.phaseBadge.textContent =
     state.round_num > 0
       ? `第 ${state.round_num} 輪 · ${PHASE_LABELS[state.phase] || state.phase}`
@@ -100,7 +114,11 @@ function render() {
   els.revealSection.classList.add("hidden");
 
   if (!state.speeches.length) {
-    els.speechWall.innerHTML = `<div class="text-center text-xs text-slate-500 py-10">等待玩家發言（觀眾端不顯示詞彙，一起來抓誰是 AI！）</div>`;
+    if (state.phase === "LOBBY" && state.lobby_anonymized) {
+      els.speechWall.innerHTML = `<div class="text-center text-xs text-slate-400 py-10">等待開局中（目前已有 ${state.players.length} 位參戰者就緒，開局後公開全員名單）</div>`;
+    } else {
+      els.speechWall.innerHTML = `<div class="text-center text-xs text-slate-500 py-10">等待玩家發言（觀眾端不顯示詞彙，一起來抓誰是 AI！）</div>`;
+    }
   } else {
     els.speechWall.innerHTML = state.speeches
       .map(
@@ -120,7 +138,8 @@ function render() {
   els.guessPanel.classList.toggle("hidden", !canLiveGuess && !isFinalVote);
 
   if (canLiveGuess || isFinalVote) {
-    const aiNeed = Math.max(1, state.ai_count || 1);
+    const aiNeed = state.ai_count ?? 0;
+    const maxPick = aiNeed > 0 ? Math.min(aiNeed, state.players.length) : 0;
     const alreadyFinal = Boolean(state.me?.has_submitted_ai_guess) || submittedFinalLocally;
     const pickedNames = Array.from(selectedIds)
       .map((pid) => state.players.find((p) => p.id === pid)?.nickname || pid)
@@ -157,7 +176,7 @@ function render() {
     els.guessTitle.textContent = isFinalVote
       ? "全班最終投票：哪幾位是 AI？"
       : `第 ${state.round_num} 輪直覺標記：目前懷疑誰是 AI？`;
-    els.guessCountLabel.textContent = `已選 ${selectedIds.size} / ${aiNeed}`;
+    els.guessCountLabel.textContent = `已選 ${selectedIds.size} / ${maxPick}`;
 
     els.guessButtonsGrid.innerHTML = state.players
       .map((p) => {
@@ -173,12 +192,14 @@ function render() {
       btn.addEventListener("click", () => {
         const pid = btn.dataset.pid;
         if (selectedIds.has(pid)) selectedIds.delete(pid);
-        else if (selectedIds.size < aiNeed) selectedIds.add(pid);
+        else if (selectedIds.size < maxPick) selectedIds.add(pid);
         render();
       });
     });
 
-    els.submitGuessBtn.disabled = selectedIds.size === 0;
+    els.submitGuessBtn.disabled = isFinalVote
+      ? maxPick > 0 && selectedIds.size < maxPick
+      : maxPick > 0 && selectedIds.size === 0;
     els.submitGuessBtn.textContent = isFinalVote ? "送出全班最終投票" : "記錄本輪直覺猜測";
   }
 }
@@ -186,11 +207,21 @@ function render() {
 els.submitGuessBtn.addEventListener("click", () => {
   if (!state) return;
   const isFinal = state.phase === "POST_GAME_GUESS_AI";
-  wsClient.send("SUBMIT_AI_GUESS", {
+  const aiNeed = state.ai_count ?? 0;
+  const requiredFinal = aiNeed > 0 ? Math.min(aiNeed, state.players.length) : 0;
+  if (isFinal && requiredFinal > 0 && selectedIds.size < requiredFinal) {
+    showToast(`請選滿 ${requiredFinal} 位你認為是 AI 的玩家`, true);
+    return;
+  }
+  const sent = wsClient.send("SUBMIT_AI_GUESS", {
     suspected_ai_ids: Array.from(selectedIds),
     round_num: state.round_num,
     is_final: isFinal,
   });
+  if (!sent) {
+    showToast("連線中斷，尚未送出，請稍後重試", true);
+    return;
+  }
   if (isFinal) {
     submittedFinalLocally = true;
   } else {
@@ -219,6 +250,11 @@ const wsClient = new GameWSClient({
     if (msg.type === "FULL_STATE_SYNC") {
       const prevRound = state?.round_num;
       state = msg.payload;
+      if (state.phase !== lastPhase || state.current_speaker_id !== lastSpeakerId) {
+        clearTypingBanner();
+        lastPhase = state.phase;
+        lastSpeakerId = state.current_speaker_id;
+      }
       if (state.phase === "LOBBY") {
         selectedIds.clear();
         lockedRoundNum = null;
@@ -231,8 +267,12 @@ const wsClient = new GameWSClient({
     } else if (msg.type === "PLAYER_TYPING") {
       els.typingText.textContent = `${msg.payload.nickname} 正在輸入中`;
       els.typingBanner.classList.remove("hidden");
+      clearTimeout(typingClearTimer);
+      typingClearTimer = setTimeout(() => {
+        els.typingBanner.classList.add("hidden");
+      }, 10000);
     } else if (msg.type === "SPEECH_ADDED") {
-      els.typingBanner.classList.add("hidden");
+      clearTypingBanner();
     } else if (msg.type === "REVEAL_DATA") {
       if (state) {
         state.phase = "ANALYSIS_REVEAL";

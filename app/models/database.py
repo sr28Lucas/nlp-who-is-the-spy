@@ -36,7 +36,7 @@ CREATE TABLE IF NOT EXISTS rooms (
 );
 
 CREATE TABLE IF NOT EXISTS players (
-    id TEXT PRIMARY KEY,
+    id TEXT NOT NULL,
     room_code TEXT NOT NULL,
     nickname TEXT NOT NULL,
     seat_index INTEGER NOT NULL,
@@ -46,12 +46,14 @@ CREATE TABLE IF NOT EXISTS players (
     is_alive INTEGER NOT NULL,
     session_token TEXT NOT NULL,
     style_tag TEXT,
+    PRIMARY KEY (room_code, id),
     FOREIGN KEY (room_code) REFERENCES rooms(room_code) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS speeches (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     room_code TEXT NOT NULL,
+    game_number INTEGER NOT NULL DEFAULT 1,
     round_num INTEGER NOT NULL,
     player_id TEXT NOT NULL,
     nickname TEXT NOT NULL,
@@ -65,6 +67,7 @@ CREATE TABLE IF NOT EXISTS speeches (
 CREATE TABLE IF NOT EXISTS votes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     room_code TEXT NOT NULL,
+    game_number INTEGER NOT NULL DEFAULT 1,
     round_num INTEGER NOT NULL,
     voter_id TEXT NOT NULL,
     target_id TEXT NOT NULL,
@@ -76,6 +79,7 @@ CREATE TABLE IF NOT EXISTS votes (
 CREATE TABLE IF NOT EXISTS ai_traces (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     room_code TEXT NOT NULL,
+    game_number INTEGER NOT NULL DEFAULT 1,
     round_num INTEGER NOT NULL,
     player_id TEXT NOT NULL,
     speech_id INTEGER,
@@ -90,6 +94,7 @@ CREATE TABLE IF NOT EXISTS ai_traces (
 CREATE TABLE IF NOT EXISTS lie_scores (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     room_code TEXT NOT NULL,
+    game_number INTEGER NOT NULL DEFAULT 1,
     round_num INTEGER NOT NULL,
     player_id TEXT NOT NULL,
     speech_id INTEGER,
@@ -107,6 +112,7 @@ CREATE TABLE IF NOT EXISTS lie_scores (
 CREATE TABLE IF NOT EXISTS ai_guesses (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     room_code TEXT NOT NULL,
+    game_number INTEGER NOT NULL DEFAULT 1,
     round_num INTEGER NOT NULL,
     is_final INTEGER NOT NULL DEFAULT 0,
     guesser_id TEXT NOT NULL,
@@ -144,7 +150,66 @@ class Database:
         self._conn = await aiosqlite.connect(str(self.db_path))
         self._conn.row_factory = aiosqlite.Row
         await self._conn.executescript(SCHEMA_SQL)
+        await self._migrate_schema()
         await self._conn.commit()
+
+    async def _migrate_schema(self) -> None:
+        """對既有的 data/game.db 執行安全、冪等的原地升級，保留所有 rooms 與 game_archives。"""
+        async with self.conn.execute("PRAGMA table_info(players)") as cur:
+            player_cols = {row["name"]: dict(row) for row in await cur.fetchall()}
+
+        if "room_code" in player_cols and int(player_cols["room_code"]["pk"]) == 0:
+            await self.conn.commit()
+            await self.conn.execute("PRAGMA foreign_keys = OFF")
+            try:
+                await self.conn.execute("DROP TABLE IF EXISTS players_new")
+                await self.conn.execute(
+                    """
+                    CREATE TABLE players_new (
+                        id TEXT NOT NULL,
+                        room_code TEXT NOT NULL,
+                        nickname TEXT NOT NULL,
+                        seat_index INTEGER NOT NULL,
+                        is_ai INTEGER NOT NULL,
+                        role TEXT,
+                        word TEXT,
+                        is_alive INTEGER NOT NULL,
+                        session_token TEXT NOT NULL,
+                        style_tag TEXT,
+                        PRIMARY KEY (room_code, id),
+                        FOREIGN KEY (room_code) REFERENCES rooms(room_code) ON DELETE CASCADE
+                    )
+                    """
+                )
+                await self.conn.execute(
+                    """
+                    INSERT OR IGNORE INTO players_new (
+                        id, room_code, nickname, seat_index, is_ai,
+                        role, word, is_alive, session_token, style_tag
+                    )
+                    SELECT
+                        id, room_code, nickname, seat_index, is_ai,
+                        role, word, is_alive, session_token, style_tag
+                    FROM players
+                    """
+                )
+                await self.conn.execute("DROP TABLE players")
+                await self.conn.execute("ALTER TABLE players_new RENAME TO players")
+                await self.conn.commit()
+            except Exception:
+                await self.conn.rollback()
+                raise
+            finally:
+                await self.conn.execute("PRAGMA foreign_keys = ON")
+
+        for table in ("speeches", "votes", "ai_traces", "lie_scores", "ai_guesses"):
+            async with self.conn.execute(f"PRAGMA table_info({table})") as cur:
+                col_names = {row["name"] for row in await cur.fetchall()}
+            if "game_number" not in col_names:
+                await self.conn.execute(
+                    f"ALTER TABLE {table} ADD COLUMN game_number INTEGER NOT NULL DEFAULT 1"
+                )
+        await self.conn.commit()
 
     async def close(self) -> None:
         if self._conn is not None:
@@ -175,9 +240,9 @@ class Database:
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(room_code) DO UPDATE SET
                 config_json = excluded.config_json,
-                civilian_word = COALESCE(excluded.civilian_word, rooms.civilian_word),
-                undercover_word = COALESCE(excluded.undercover_word, rooms.undercover_word),
-                winner = COALESCE(excluded.winner, rooms.winner)
+                civilian_word = excluded.civilian_word,
+                undercover_word = excluded.undercover_word,
+                winner = excluded.winner
             """,
             (
                 room_code,
@@ -199,13 +264,14 @@ class Database:
                 id, room_code, nickname, seat_index, is_ai,
                 role, word, is_alive, session_token, style_tag
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(id) DO UPDATE SET
+            ON CONFLICT(room_code, id) DO UPDATE SET
                 nickname = excluded.nickname,
                 seat_index = excluded.seat_index,
                 is_ai = excluded.is_ai,
                 role = excluded.role,
                 word = excluded.word,
                 is_alive = excluded.is_alive,
+                session_token = excluded.session_token,
                 style_tag = excluded.style_tag
             """,
             (
@@ -223,16 +289,26 @@ class Database:
         )
         await self.conn.commit()
 
-    async def save_speech(self, room_code: str, speech: SpeechRecord) -> int:
+    async def delete_player(self, room_code: str, player_id: str) -> None:
+        await self.conn.execute(
+            "DELETE FROM players WHERE room_code = ? AND id = ?",
+            (room_code, player_id),
+        )
+        await self.conn.commit()
+
+    async def save_speech(
+        self, room_code: str, speech: SpeechRecord, game_number: int = 1
+    ) -> int:
         cursor = await self.conn.execute(
             """
             INSERT INTO speeches (
-                room_code, round_num, player_id, nickname, content,
+                room_code, game_number, round_num, player_id, nickname, content,
                 is_tie_break, is_timeout, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 room_code,
+                game_number,
                 speech.round_num,
                 speech.player_id,
                 speech.nickname,
@@ -245,15 +321,18 @@ class Database:
         await self.conn.commit()
         return int(cursor.lastrowid or 0)
 
-    async def save_vote(self, room_code: str, vote: VoteRecord) -> int:
+    async def save_vote(
+        self, room_code: str, vote: VoteRecord, game_number: int = 1
+    ) -> int:
         cursor = await self.conn.execute(
             """
             INSERT INTO votes (
-                room_code, round_num, voter_id, target_id, is_tie_break, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?)
+                room_code, game_number, round_num, voter_id, target_id, is_tie_break, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 room_code,
+                game_number,
                 vote.round_num,
                 vote.voter_id,
                 vote.target_id,
@@ -264,16 +343,19 @@ class Database:
         await self.conn.commit()
         return int(cursor.lastrowid or 0)
 
-    async def save_ai_trace(self, room_code: str, trace: AITraceRecord) -> int:
+    async def save_ai_trace(
+        self, room_code: str, trace: AITraceRecord, game_number: int = 1
+    ) -> int:
         cursor = await self.conn.execute(
             """
             INSERT INTO ai_traces (
-                room_code, round_num, player_id, speech_id, thinking_json,
+                room_code, game_number, round_num, player_id, speech_id, thinking_json,
                 strategy, deception_intent, final_speech, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 room_code,
+                game_number,
                 trace.round_num,
                 trace.player_id,
                 trace.speech_id,
@@ -294,16 +376,18 @@ class Database:
         player_id: str,
         speech_id: int | None,
         result: LieScoreResult,
+        game_number: int = 1,
     ) -> int:
         cursor = await self.conn.execute(
             """
             INSERT INTO lie_scores (
-                room_code, round_num, player_id, speech_id, mode, score, level,
+                room_code, game_number, round_num, player_id, speech_id, mode, score, level,
                 contradiction_score, drift_score, cot_gap_score, explanation, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 room_code,
+                game_number,
                 round_num,
                 player_id,
                 speech_id,
@@ -320,16 +404,19 @@ class Database:
         await self.conn.commit()
         return int(cursor.lastrowid or 0)
 
-    async def save_ai_guess(self, room_code: str, guess: AIGuessRecord) -> int:
+    async def save_ai_guess(
+        self, room_code: str, guess: AIGuessRecord, game_number: int = 1
+    ) -> int:
         cursor = await self.conn.execute(
             """
             INSERT INTO ai_guesses (
-                room_code, round_num, is_final, guesser_id, guesser_nickname,
+                room_code, game_number, round_num, is_final, guesser_id, guesser_nickname,
                 guesser_type, guessed_ids_json, correct_count, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 room_code,
+                game_number,
                 guess.round_num,
                 int(guess.is_final),
                 guess.guesser_id,

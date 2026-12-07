@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from app.config import PROJECT_ROOT
+from app.config import PROJECT_ROOT, Settings, get_settings
 from app.core.validator import exact_or_synonym_match, validate_human_speech
 from app.core.ws_manager import ConnectionManager
 from app.models.database import Database
@@ -112,6 +112,7 @@ class GameEngine:
         ws_manager: ConnectionManager | None = None,
         db: Database | None = None,
         *,
+        settings: Settings | None = None,
         headless: bool = False,
         rng: random.Random | None = None,
         fuzzy_word_matcher: FuzzyWordMatcher | None = None,
@@ -128,6 +129,7 @@ class GameEngine:
         self.word_bank = word_bank or []
         self.ws_manager = ws_manager
         self.db = db
+        self.settings = settings
         self.headless = headless
         self.rng = rng or random.Random()
 
@@ -174,10 +176,13 @@ class GameEngine:
         self.ai_guesses: list[AIGuessRecord] = []
         self.post_game_summary: dict[str, Any] | None = None
 
-        # 背景任務與計時器
+        # 背景任務、鎖與計時器
+        self._state_lock = asyncio.Lock()
         self._phase_timer: asyncio.Task[None] | None = None
         self._active_ai_speech_task: asyncio.Task[Any] | None = None
+        self._scoring_tasks: set[asyncio.Task[Any]] = set()
         self._background_tasks: set[asyncio.Task[Any]] = set()
+        self._revealing: bool = False
         self._speech_seq: int = 0
         self.game_number: int = 1
         self.ai_busy_info: dict[str, Any] | None = None
@@ -224,6 +229,14 @@ class GameEngine:
     @property
     def max_human_slots(self) -> int:
         return max(0, self.config.total_players - self.config.ai_count)
+
+    def get_own_synonyms(self, player: PlayerInternal) -> list[str]:
+        """回傳指定玩家所屬詞彙的同義詞表（僅限己方，避免任何跨陣營洩漏）。"""
+        if self.word_pair is None:
+            return []
+        if player.role == PlayerRole.UNDERCOVER:
+            return list(self.word_pair.undercover_synonyms)
+        return list(self.word_pair.civilian_synonyms)
 
     def _pick_ai_nickname(self, used: set[str], index: int) -> str:
         if index < len(self.config.ai_nicknames):
@@ -273,76 +286,91 @@ class GameEngine:
         self._reindex_seats()
 
     async def update_config(self, new_config: RoomConfig) -> None:
-        if self.phase != GamePhase.LOBBY:
-            raise GameEngineError("只能在準備大廳修改房間設定")
-        if len(self.human_players) > (new_config.total_players - new_config.ai_count):
-            raise GameEngineError("已加入的真人玩家數量超過新設定的真人上限")
+        async with self._state_lock:
+            if self.phase != GamePhase.LOBBY:
+                raise GameEngineError("只能在準備大廳修改房間設定")
+            if len(self.human_players) > (new_config.total_players - new_config.ai_count):
+                raise GameEngineError("已加入的真人玩家數量超過新設定的真人上限")
 
-        self.config = new_config
-        self._sync_ai_players()
-        await self._persist_room()
-        await self._broadcast_snapshots()
+            self.config = new_config
+            self._sync_ai_players()
+            await self._persist_room()
+            await self._broadcast_snapshots()
 
     async def add_human_player(self, nickname: str) -> PlayerInternal:
-        if self.phase != GamePhase.LOBBY:
-            raise GameEngineError("遊戲已開始，無法以玩家身分加入（請改用觀眾模式）")
-        cleaned = nickname.strip()
-        if not cleaned or len(cleaned) > 16:
-            raise GameEngineError("暱稱長度需介於 1 至 16 字")
-        if len(self.human_players) >= self.max_human_slots:
-            raise GameEngineError("玩家名額已滿，請改以觀眾身分加入")
+        async with self._state_lock:
+            if self.phase != GamePhase.LOBBY:
+                raise GameEngineError("遊戲已開始，無法以玩家身分加入（請改用觀眾模式）")
+            cleaned = nickname.strip()
+            if not cleaned or len(cleaned) > 16:
+                raise GameEngineError("暱稱長度需介於 1 至 16 字")
+            if len(self.human_players) >= self.max_human_slots:
+                raise GameEngineError("玩家名額已滿，請改以觀眾身分加入")
 
-        # 若與預設 AI 暱稱撞名，先幫 AI 改名，確保真人可使用自己喜歡的暱稱
-        for p in self.ai_players:
-            if p.nickname == cleaned:
-                used = {x.nickname for x in self.players.values()} | {cleaned}
-                p.nickname = self._pick_ai_nickname(used, 99)
+            # 若與預設 AI 暱稱撞名，先幫 AI 改名，確保真人可使用自己喜歡的暱稱
+            for p in self.ai_players:
+                if p.nickname == cleaned:
+                    used = {x.nickname for x in self.players.values()} | {cleaned}
+                    p.nickname = self._pick_ai_nickname(used, 99)
 
-        if any(p.nickname == cleaned for p in self.human_players):
-            raise GameEngineError("此暱稱已被其他玩家使用，請換一個")
+            if any(p.nickname == cleaned for p in self.human_players):
+                raise GameEngineError("此暱稱已被其他玩家使用，請換一個")
 
-        pid = self._next_player_id()
-        player = PlayerInternal(
-            id=pid,
-            nickname=cleaned,
-            seat_index=len(self.players) + 1,
-            is_ai=False,
-            connected=True,
-            session_token=secrets.token_urlsafe(24),
-        )
-        self.players[pid] = player
-        self._reindex_seats()
+            pid = self._next_player_id()
+            player = PlayerInternal(
+                id=pid,
+                nickname=cleaned,
+                seat_index=len(self.players) + 1,
+                is_ai=False,
+                connected=True,
+                session_token=secrets.token_urlsafe(24),
+            )
+            self.players[pid] = player
+            self._reindex_seats()
 
-        if self.db:
-            await self.db.upsert_player(self.room_code, player)
-        await self._broadcast_snapshots()
-        return player
+            if self.db:
+                await self.db.upsert_player(self.room_code, player)
+            await self._broadcast_snapshots()
+            return player
 
     async def add_spectator(self, nickname: str) -> SpectatorInternal:
-        cleaned = nickname.strip()
-        if not cleaned or len(cleaned) > 16:
-            raise GameEngineError("暱稱長度需介於 1 至 16 字")
-        sid = self._next_spectator_id()
-        spectator = SpectatorInternal(
-            id=sid,
-            nickname=cleaned,
-            session_token=secrets.token_urlsafe(24),
-            connected=True,
-        )
-        self.spectators[sid] = spectator
-        await self._broadcast_snapshots()
-        return spectator
+        async with self._state_lock:
+            cleaned = nickname.strip()
+            if not cleaned or len(cleaned) > 16:
+                raise GameEngineError("暱稱長度需介於 1 至 16 字")
+            sid = self._next_spectator_id()
+            spectator = SpectatorInternal(
+                id=sid,
+                nickname=cleaned,
+                session_token=secrets.token_urlsafe(24),
+                connected=True,
+            )
+            self.spectators[sid] = spectator
+            await self._broadcast_snapshots()
+            return spectator
 
     async def kick_player(self, player_id: str) -> None:
-        if self.phase != GamePhase.LOBBY:
-            raise GameEngineError("僅能在準備大廳踢出玩家")
-        player = self.players.get(player_id)
-        if player is None:
-            raise GameEngineError("找不到指定玩家")
-        if player.is_ai:
-            raise GameEngineError("請透過調整 AI 數量來移除 AI 玩家")
-        self.players.pop(player_id, None)
-        self._reindex_seats()
+        async with self._state_lock:
+            if self.phase != GamePhase.LOBBY:
+                raise GameEngineError("僅能在準備大廳踢出玩家")
+            player = self.players.get(player_id)
+            if player is None:
+                raise GameEngineError("找不到指定玩家")
+            if player.is_ai:
+                raise GameEngineError("請透過調整 AI 數量來移除 AI 玩家")
+            self.players.pop(player_id, None)
+            self._reindex_seats()
+            if self.db:
+                await self.db.delete_player(self.room_code, player_id)
+
+        if self.ws_manager:
+            await self.ws_manager.close_client(
+                self.room_code,
+                ClientType.PLAYER,
+                player_id,
+                code=4003,
+                reason="已被主持人移出房間",
+            )
         await self._broadcast_snapshots()
 
     def set_connection_status(
@@ -367,20 +395,34 @@ class GameEngine:
                 civilian=self.config.custom_civilian_word.strip(),
                 undercover=self.config.custom_undercover_word.strip(),
             )
+        picked: WordPair | None = None
         if self.config.word_pair_id:
             for wp in self.word_bank:
                 if wp.id == self.config.word_pair_id:
-                    return wp
-        if self.word_bank:
-            return self.rng.choice(self.word_bank)
-        return WordPair(
-            id="fallback",
-            category="飲品",
-            civilian="牛奶",
-            undercover="豆漿",
-            civilian_synonyms=["鮮奶"],
-            undercover_synonyms=["豆奶"],
-        )
+                    picked = wp
+                    break
+        if picked is None:
+            if self.word_bank:
+                picked = self.rng.choice(self.word_bank)
+            else:
+                picked = WordPair(
+                    id="fallback",
+                    category="飲品",
+                    civilian="牛奶",
+                    undercover="豆漿",
+                    civilian_synonyms=["鮮奶"],
+                    undercover_synonyms=["豆奶"],
+                )
+        if self.rng.random() < 0.5:
+            return WordPair(
+                id=picked.id,
+                category=picked.category,
+                civilian=picked.undercover,
+                undercover=picked.civilian,
+                civilian_synonyms=list(picked.undercover_synonyms),
+                undercover_synonyms=list(picked.civilian_synonyms),
+            )
+        return picked.model_copy(deep=True)
 
     def _assign_roles_and_words(self, word_pair: WordPair) -> None:
         all_players = self.ordered_players
@@ -414,59 +456,63 @@ class GameEngine:
                 p.word = word_pair.civilian
 
     async def start_game(self, word_pair: WordPair | None = None) -> None:
-        if self.phase != GamePhase.LOBBY:
-            raise GameEngineError("遊戲已經進行中，無法重複開始")
+        async with self._state_lock:
+            if self.phase != GamePhase.LOBBY:
+                raise GameEngineError("遊戲已經進行中，無法重複開始")
 
-        self._sync_ai_players()
-        if len(self.players) < 3:
-            raise GameEngineError("至少需要 3 位玩家（含 AI）才能開始遊戲")
+            self._sync_ai_players()
+            if len(self.players) < 3:
+                raise GameEngineError("至少需要 3 位玩家（含 AI）才能開始遊戲")
 
-        self.word_pair = self._select_word_pair(word_pair)
-        self._assign_roles_and_words(self.word_pair)
+            self.word_pair = self._select_word_pair(word_pair)
+            self._assign_roles_and_words(self.word_pair)
 
-        # 重置賽局狀態
-        self.round_num = 1
-        self.winner = None
-        self.speeches.clear()
-        self.votes.clear()
-        self.round_results.clear()
-        self.ai_traces.clear()
-        self.lie_scores.clear()
-        self.ai_guesses.clear()
-        self.post_game_summary = None
-        self.current_votes.clear()
-        self.is_tie_break_vote = False
-        self.tie_candidates.clear()
-        self.last_round_result = None
-        self.guessing_player_id = None
-        self.guess_word_result = None
+            # 重置賽局狀態
+            self._revealing = False
+            self.round_num = 1
+            self.winner = None
+            self.win_reason_code = None
+            self.win_reason = None
+            self.speeches.clear()
+            self.votes.clear()
+            self.round_results.clear()
+            self.ai_traces.clear()
+            self.lie_scores.clear()
+            self.ai_guesses.clear()
+            self.post_game_summary = None
+            self.current_votes.clear()
+            self.is_tie_break_vote = False
+            self.tie_candidates.clear()
+            self.last_round_result = None
+            self.guessing_player_id = None
+            self.guess_word_result = None
 
-        # 隨機打亂座位與發言順序（避免 AI 永遠排在最後幾個座位被看出來！）
-        shuffled = list(self.players.values())
-        self.rng.shuffle(shuffled)
-        for idx, p in enumerate(shuffled, start=1):
-            p.seat_index = idx
-        self.turn_order = [p.id for p in shuffled]
+            # 隨機打亂座位與發言順序（避免 AI 永遠排在最後幾個座位被看出來！）
+            shuffled = list(self.players.values())
+            self.rng.shuffle(shuffled)
+            for idx, p in enumerate(shuffled, start=1):
+                p.seat_index = idx
+            self.turn_order = [p.id for p in shuffled]
 
-        await self._persist_room()
-        if self.db:
-            for p in shuffled:
-                await self.db.upsert_player(self.room_code, p)
+            await self._persist_room()
+            if self.db:
+                for p in shuffled:
+                    await self.db.upsert_player(self.room_code, p)
 
-        # 進入 ASSIGNING 階段並私密推送詞彙
-        await self._enter_phase(
-            GamePhase.ASSIGNING,
-            timeout_sec=0 if self.headless else int(self.assigning_delay_sec),
-        )
+            # 進入 ASSIGNING 階段並私密推送詞彙
+            await self._enter_phase(
+                GamePhase.ASSIGNING,
+                timeout_sec=0 if self.headless else int(self.assigning_delay_sec),
+            )
 
-        if self.ws_manager:
-            for p in shuffled:
-                if not p.is_ai and p.word:
-                    await self.ws_manager.send_to_client(
-                        self.room_code,
-                        p.id,
-                        WSEvent(type="YOUR_WORD", payload={"word": p.word}),
-                    )
+            if self.ws_manager:
+                for p in shuffled:
+                    if not p.is_ai and p.word:
+                        await self.ws_manager.send_to_client(
+                            self.room_code,
+                            p.id,
+                            WSEvent(type="YOUR_WORD", payload={"word": p.word}),
+                        )
 
         if self.headless:
             await self._begin_speaking_round()
@@ -478,33 +524,35 @@ class GameEngine:
     # =========================================================================
 
     async def _begin_speaking_round(self) -> None:
-        self.is_tie_break_vote = False
-        self.tie_candidates = []
-        self.current_votes.clear()
-        self.speaking_queue = [
-            pid for pid in self.turn_order if pid in self.players and self.players[pid].is_alive
-        ]
-        if not self.speaking_queue:
-            raise GameEngineError("場上已無存活玩家")
+        async with self._state_lock:
+            self.is_tie_break_vote = False
+            self.tie_candidates = []
+            self.current_votes.clear()
+            self.speaking_queue = [
+                pid for pid in self.turn_order if pid in self.players and self.players[pid].is_alive
+            ]
+            if not self.speaking_queue:
+                raise GameEngineError("場上已無存活玩家")
 
-        self.current_speaker_id = self.speaking_queue.pop(0)
-        await self._enter_phase(
-            GamePhase.SPEAKING,
-            timeout_sec=0 if self.headless else self.config.speak_timeout_sec,
-        )
+            self.current_speaker_id = self.speaking_queue.pop(0)
+            await self._enter_phase(
+                GamePhase.SPEAKING,
+                timeout_sec=0 if self.headless else self.config.speak_timeout_sec,
+            )
         await self._on_speaker_turn_started()
 
     async def _begin_tie_breaking(self, candidates: list[str]) -> None:
-        self.is_tie_break_vote = True
-        self.tie_candidates = list(candidates)
-        self.current_votes.clear()
-        self.speaking_queue = list(candidates)
-        self.current_speaker_id = self.speaking_queue.pop(0)
+        async with self._state_lock:
+            self.is_tie_break_vote = True
+            self.tie_candidates = list(candidates)
+            self.current_votes.clear()
+            self.speaking_queue = list(candidates)
+            self.current_speaker_id = self.speaking_queue.pop(0)
 
-        await self._enter_phase(
-            GamePhase.TIE_BREAKING,
-            timeout_sec=0 if self.headless else self.config.tie_speak_timeout_sec,
-        )
+            await self._enter_phase(
+                GamePhase.TIE_BREAKING,
+                timeout_sec=0 if self.headless else self.config.tie_speak_timeout_sec,
+            )
         await self._on_speaker_turn_started()
 
     async def _on_speaker_turn_started(self) -> None:
@@ -538,11 +586,14 @@ class GameEngine:
             return
         if self.current_speaker_id is None:
             return
-        await self.submit_speech(
-            self.current_speaker_id,
-            "（思考太久跳過）",
-            is_timeout=True,
-        )
+        try:
+            await self.submit_speech(
+                self.current_speaker_id,
+                "（思考太久跳過）",
+                is_timeout=True,
+            )
+        except GameEngineError:
+            return
 
     async def submit_speech(
         self,
@@ -550,82 +601,113 @@ class GameEngine:
         content: str,
         *,
         is_timeout: bool = False,
+        ai_trace: AITraceRecord | None = None,
     ) -> tuple[bool, str | None]:
         """提交單次發言（同時適用於 SPEAKING 與 TIE_BREAKING）。"""
-        if self.phase not in (GamePhase.SPEAKING, GamePhase.TIE_BREAKING):
-            raise GameEngineError("目前不在發言階段")
-        if player_id != self.current_speaker_id:
-            raise GameEngineError("尚未輪到你發言")
+        next_action: str = "reading_buffer"
+        speech_to_score: tuple[PlayerInternal, SpeechRecord] | None = None
 
-        player = self.players.get(player_id)
-        if player is None or not player.is_alive:
-            raise GameEngineError("無效的發言玩家")
+        async with self._state_lock:
+            if self.phase not in (GamePhase.SPEAKING, GamePhase.TIE_BREAKING):
+                raise GameEngineError("目前不在發言階段")
+            if player_id != self.current_speaker_id:
+                raise GameEngineError("尚未輪到你發言")
 
-        if not is_timeout and not player.is_ai:
-            existing = [s.content for s in self.speeches if not s.is_timeout]
-            ok, err = validate_human_speech(
-                content, player.word or "", existing_speeches=existing
+            player = self.players.get(player_id)
+            if player is None or not player.is_alive:
+                raise GameEngineError("無效的發言玩家")
+
+            if not is_timeout and not player.is_ai:
+                existing = [s.content for s in self.speeches if not s.is_timeout]
+                ok, err = validate_human_speech(
+                    content,
+                    player.word or "",
+                    own_synonyms=self.get_own_synonyms(player),
+                    existing_speeches=existing,
+                )
+                if not ok:
+                    if self.ws_manager:
+                        await self.ws_manager.send_to_client(
+                            self.room_code,
+                            player_id,
+                            WSEvent(type="SPEECH_REJECTED", payload={"reason": err}),
+                        )
+                    return False, err
+
+            self._cancel_timer()
+            self._cancel_active_ai_speech_task()
+            self.ai_busy_info = None
+            self._speech_seq += 1
+            speech = SpeechRecord(
+                id=self._speech_seq,
+                round_num=self.round_num,
+                player_id=player.id,
+                nickname=player.nickname,
+                content=content.strip(),
+                is_tie_break=(self.phase == GamePhase.TIE_BREAKING),
+                is_timeout=is_timeout,
             )
-            if not ok:
-                if self.ws_manager:
-                    await self.ws_manager.send_to_client(
-                        self.room_code,
-                        player_id,
-                        WSEvent(type="SPEECH_REJECTED", payload={"reason": err}),
-                    )
-                return False, err
+            if self.db:
+                db_id = await self.db.save_speech(
+                    self.room_code, speech, game_number=self.game_number
+                )
+                speech.id = db_id
+            self.speeches.append(speech)
 
-        self._cancel_timer()
-        self._cancel_active_ai_speech_task()
-        self.ai_busy_info = None
-        self._speech_seq += 1
-        speech = SpeechRecord(
-            id=self._speech_seq,
-            round_num=self.round_num,
-            player_id=player.id,
-            nickname=player.nickname,
-            content=content.strip(),
-            is_tie_break=(self.phase == GamePhase.TIE_BREAKING),
-            is_timeout=is_timeout,
-        )
-        if self.db:
-            db_id = await self.db.save_speech(self.room_code, speech)
-            speech.id = db_id
-        self.speeches.append(speech)
+            if ai_trace is not None:
+                ai_trace.speech_id = speech.id
+                ai_trace.is_tie_break = speech.is_tie_break
+                await self.record_ai_trace(ai_trace)
 
-        if self.ws_manager:
-            await self.ws_manager.broadcast(
-                self.room_code,
-                WSEvent(type="SPEECH_ADDED", payload=speech.model_dump(mode="json")),
-            )
+            if self.ws_manager:
+                await self.ws_manager.broadcast(
+                    self.room_code,
+                    WSEvent(type="SPEECH_ADDED", payload=speech.model_dump(mode="json")),
+                )
 
-        # 非同步觸發說謊探測器（與遊戲主流程並行，不卡頓）
-        if not is_timeout and self.speech_scored_hook is not None:
-            if self.headless:
-                await self.speech_scored_hook(self, player, speech)
-            else:
-                self._spawn_background(self.speech_scored_hook(self, player, speech))
+            if not is_timeout and self.speech_scored_hook is not None:
+                speech_to_score = (player, speech)
 
-        # 推進至下一位發言者或投票階段
-        if self.speaking_queue:
-            self.current_speaker_id = self.speaking_queue.pop(0)
-            timeout = (
-                self.config.tie_speak_timeout_sec
-                if self.phase == GamePhase.TIE_BREAKING
-                else self.config.speak_timeout_sec
-            )
-            self.deadline_ts = None if self.headless else (time.time() + timeout)
-            await self._broadcast_snapshots()
-            await self._on_speaker_turn_started()
-        else:
-            self.current_speaker_id = None
-            if self.headless:
-                await self._enter_voting()
-            else:
-                # 最後一位發言完畢後給予閱讀緩衝
-                self.deadline_ts = time.time() + self.reading_buffer_sec
+            # 推進至下一位發言者或投票階段
+            if self.speaking_queue:
+                self.current_speaker_id = self.speaking_queue.pop(0)
+                timeout = (
+                    self.config.tie_speak_timeout_sec
+                    if self.phase == GamePhase.TIE_BREAKING
+                    else self.config.speak_timeout_sec
+                )
+                self.deadline_ts = None if self.headless else (time.time() + timeout)
                 await self._broadcast_snapshots()
-                self._schedule_timer(self.reading_buffer_sec, self._enter_voting)
+                next_action = "next_speaker"
+            else:
+                self.current_speaker_id = None
+                if self.headless:
+                    next_action = "enter_voting"
+                else:
+                    # 最後一位發言完畢後給予閱讀緩衝
+                    self.deadline_ts = time.time() + self.reading_buffer_sec
+                    await self._broadcast_snapshots()
+                    self._schedule_timer(self.reading_buffer_sec, self._enter_voting)
+                    next_action = "reading_buffer"
+
+        # 非同步觸發說謊探測器（與遊戲主流程並行，不卡頓，並於 _scoring_tasks 追蹤供賽後等待）
+        if speech_to_score is not None and self.speech_scored_hook is not None:
+            scored_player, scored_speech = speech_to_score
+            if self.headless:
+                await self.speech_scored_hook(self, scored_player, scored_speech)
+            else:
+                task = asyncio.create_task(
+                    self.speech_scored_hook(self, scored_player, scored_speech)
+                )
+                self._scoring_tasks.add(task)
+                task.add_done_callback(self._scoring_tasks.discard)
+                self._background_tasks.add(task)
+                task.add_done_callback(self._background_tasks.discard)
+
+        if next_action == "next_speaker":
+            await self._on_speaker_turn_started()
+        elif next_action == "enter_voting":
+            await self._enter_voting()
 
         return True, None
 
@@ -643,19 +725,25 @@ class GameEngine:
 
     async def retry_current_ai_speech(self) -> None:
         """主控台救場：重新觸發當前 AI 玩家發言。"""
-        if self.phase not in (GamePhase.SPEAKING, GamePhase.TIE_BREAKING):
-            raise GameEngineError("目前不在發言階段")
-        if self.current_speaker_id is None:
-            raise GameEngineError("目前沒有等待中的發言者")
-        speaker = self.players[self.current_speaker_id]
-        if not speaker.is_ai:
-            raise GameEngineError("當前發言者不是 AI 玩家")
-        if self.ai_speech_hook is None:
-            raise GameEngineError("尚未掛載 AI 發言模組")
-        if self.headless:
-            await self.ai_speech_hook(self, speaker)
-        else:
-            self._spawn_background(self.ai_speech_hook(self, speaker))
+        async with self._state_lock:
+            if self.phase not in (GamePhase.SPEAKING, GamePhase.TIE_BREAKING):
+                raise GameEngineError("目前不在發言階段")
+            if self.current_speaker_id is None:
+                raise GameEngineError("目前沒有等待中的發言者")
+            speaker = self.players[self.current_speaker_id]
+            if not speaker.is_ai:
+                raise GameEngineError("當前發言者不是 AI 玩家")
+            if self.ai_speech_hook is None:
+                raise GameEngineError("尚未掛載 AI 發言模組")
+            hook = self.ai_speech_hook
+            if not self.headless:
+                self._cancel_active_ai_speech_task()
+                task = asyncio.create_task(hook(self, speaker))
+                self._active_ai_speech_task = task
+                self._background_tasks.add(task)
+                task.add_done_callback(self._background_tasks.discard)
+                return
+        await hook(self, speaker)
 
     # =========================================================================
     # 投票與平票處理 (VOTING -> TIE_BREAKING / ROUND_RESULT)
@@ -671,132 +759,159 @@ class GameEngine:
         return [p.id for p in self.alive_players if p.id != voter_id]
 
     async def _enter_voting(self) -> None:
-        self.current_votes.clear()
-        await self._enter_phase(
-            GamePhase.VOTING,
-            timeout_sec=0 if self.headless else self.config.vote_timeout_sec,
-        )
-        if not self.headless:
-            self._schedule_timer(float(self.config.vote_timeout_sec), self.tally_votes)
+        async with self._state_lock:
+            self.current_votes.clear()
+            await self._enter_phase(
+                GamePhase.VOTING,
+                timeout_sec=0 if self.headless else self.config.vote_timeout_sec,
+            )
+            if not self.headless:
+                self._schedule_timer(float(self.config.vote_timeout_sec), self.tally_votes)
+            alive_ais = [p for p in self.alive_players if p.is_ai]
 
         # 觸發所有存活 AI 進行投票
         if self.ai_vote_hook is not None:
-            for p in self.alive_players:
-                if p.is_ai:
-                    if self.headless:
-                        await self.ai_vote_hook(self, p)
-                    else:
-                        self._spawn_background(self.ai_vote_hook(self, p))
+            for p in alive_ais:
+                if self.headless:
+                    await self.ai_vote_hook(self, p)
+                else:
+                    self._spawn_background(self.ai_vote_hook(self, p))
 
     async def submit_vote(self, voter_id: str, target_id: str) -> None:
-        if self.phase != GamePhase.VOTING:
-            raise GameEngineError("目前不在投票階段")
+        should_tally = False
+        async with self._state_lock:
+            if self.phase != GamePhase.VOTING:
+                raise GameEngineError("目前不在投票階段")
 
-        voter = self.players.get(voter_id)
-        if voter is None or not voter.is_alive:
-            raise GameEngineError("只有存活玩家可以投票")
-        if voter_id in self.current_votes:
-            raise GameEngineError("本輪已經投過票了")
+            voter = self.players.get(voter_id)
+            if voter is None or not voter.is_alive:
+                raise GameEngineError("只有存活玩家可以投票")
+            if voter_id in self.current_votes:
+                raise GameEngineError("本輪已經投過票了")
 
-        valid_targets = self.get_valid_vote_targets(voter_id)
-        if target_id not in valid_targets:
-            raise GameEngineError("無效的投票對象")
+            valid_targets = self.get_valid_vote_targets(voter_id)
+            if target_id not in valid_targets:
+                raise GameEngineError("無效的投票對象")
 
-        self.current_votes[voter_id] = target_id
-        vote = VoteRecord(
-            round_num=self.round_num,
-            voter_id=voter_id,
-            target_id=target_id,
-            is_tie_break=self.is_tie_break_vote,
-        )
-        self.votes.append(vote)
-        if self.db:
-            await self.db.save_vote(self.room_code, vote)
+            self.current_votes[voter_id] = target_id
+            vote = VoteRecord(
+                round_num=self.round_num,
+                voter_id=voter_id,
+                target_id=target_id,
+                is_tie_break=self.is_tie_break_vote,
+            )
+            self.votes.append(vote)
+            if self.db:
+                await self.db.save_vote(self.room_code, vote, game_number=self.game_number)
 
-        await self._broadcast_snapshots()
+            await self._broadcast_snapshots()
 
-        # 檢查是否所有可投票的存活玩家皆已投票
-        eligible_voters = [
-            p.id for p in self.alive_players if self.get_valid_vote_targets(p.id)
-        ]
-        if all(vid in self.current_votes for vid in eligible_voters):
-            await self.tally_votes()
+            # 檢查是否所有可投票的存活玩家皆已投票
+            eligible_voters = [
+                p.id for p in self.alive_players if self.get_valid_vote_targets(p.id)
+            ]
+            if all(vid in self.current_votes for vid in eligible_voters):
+                should_tally = True
+
+        if should_tally:
+            try:
+                await self.tally_votes()
+            except GameEngineError:
+                pass
 
     async def tally_votes(self) -> RoundResultInfo:
         """計票並決定出局者、進入 PK 或無人出局。"""
-        if self.phase != GamePhase.VOTING:
-            raise GameEngineError("目前不在投票階段")
+        entered_tie_breaking = False
+        async with self._state_lock:
+            if self.phase != GamePhase.VOTING:
+                raise GameEngineError("目前不在投票階段")
 
-        self._cancel_timer()
+            self._cancel_timer()
 
-        vote_counts: dict[str, int] = dict(Counter(self.current_votes.values()))
-        voters_by_target: dict[str, list[str]] = {}
-        for vid, tid in self.current_votes.items():
-            voters_by_target.setdefault(tid, []).append(vid)
+            vote_counts: dict[str, int] = dict(Counter(self.current_votes.values()))
+            voters_by_target: dict[str, list[str]] = {}
+            for vid, tid in self.current_votes.items():
+                voters_by_target.setdefault(tid, []).append(vid)
 
-        # 完全無人投票（例如全員超時）→ 視為無人出局
-        if not vote_counts:
-            result = RoundResultInfo(
-                round_num=self.round_num,
-                vote_counts={},
-                voters_by_target={},
-                is_tie=False,
-                no_elimination_reason="本輪無人投票，無人出局",
-            )
-            return await self._enter_round_result(result)
-
-        max_votes = max(vote_counts.values())
-        top_candidates = [
-            pid
-            for pid in self.turn_order
-            if vote_counts.get(pid, 0) == max_votes
-        ]
-
-        if len(top_candidates) == 1:
-            eliminated = self.players[top_candidates[0]]
-            eliminated.is_alive = False
-            if self.db:
-                await self.db.upsert_player(self.room_code, eliminated)
-            result = RoundResultInfo(
-                round_num=self.round_num,
-                vote_counts=vote_counts,
-                voters_by_target=voters_by_target,
-                eliminated_player_id=eliminated.id,
-                eliminated_nickname=eliminated.nickname,
-                eliminated_is_undercover=(eliminated.role == PlayerRole.UNDERCOVER),
-                is_tie=False,
-            )
-            return await self._enter_round_result(result)
-
-        # 平票處理：第 1 次平票進入 PK；第 2 次仍平票則本輪無人出局（防死鎖）
-        if not self.is_tie_break_vote:
-            tie_info = RoundResultInfo(
-                round_num=self.round_num,
-                vote_counts=vote_counts,
-                voters_by_target=voters_by_target,
-                is_tie=True,
-                tie_candidates=top_candidates,
-            )
-            self.last_round_result = tie_info
-            if self.ws_manager:
-                await self.ws_manager.broadcast(
-                    self.room_code,
-                    WSEvent(type="ROUND_RESULT", payload=tie_info.model_dump(mode="json")),
+            # 完全無人投票（例如全員超時）→ 視為無人出局
+            if not vote_counts:
+                result = RoundResultInfo(
+                    round_num=self.round_num,
+                    vote_counts={},
+                    voters_by_target={},
+                    is_tie=False,
+                    no_elimination_reason="本輪無人投票，無人出局",
                 )
-            await self._begin_tie_breaking(top_candidates)
-            return tie_info
+                await self._apply_round_result_locked(result)
+            else:
+                max_votes = max(vote_counts.values())
+                top_candidates = [
+                    pid
+                    for pid in self.turn_order
+                    if vote_counts.get(pid, 0) == max_votes
+                ]
 
-        result = RoundResultInfo(
-            round_num=self.round_num,
-            vote_counts=vote_counts,
-            voters_by_target=voters_by_target,
-            is_tie=True,
-            tie_candidates=top_candidates,
-            no_elimination_reason="平票重投仍平票，本輪無人出局",
-        )
-        return await self._enter_round_result(result)
+                if len(top_candidates) == 1:
+                    eliminated = self.players[top_candidates[0]]
+                    eliminated.is_alive = False
+                    if self.db:
+                        await self.db.upsert_player(self.room_code, eliminated)
+                    result = RoundResultInfo(
+                        round_num=self.round_num,
+                        vote_counts=vote_counts,
+                        voters_by_target=voters_by_target,
+                        eliminated_player_id=eliminated.id,
+                        eliminated_nickname=eliminated.nickname,
+                        eliminated_is_undercover=(eliminated.role == PlayerRole.UNDERCOVER),
+                        is_tie=False,
+                    )
+                    await self._apply_round_result_locked(result)
+                elif not self.is_tie_break_vote:
+                    # 平票處理：第 1 次平票進入 PK；第 2 次仍平票則本輪無人出局（防死鎖）
+                    result = RoundResultInfo(
+                        round_num=self.round_num,
+                        vote_counts=vote_counts,
+                        voters_by_target=voters_by_target,
+                        is_tie=True,
+                        tie_candidates=top_candidates,
+                    )
+                    self.last_round_result = result
+                    self.round_results.append(result)
+                    if self.ws_manager:
+                        await self.ws_manager.broadcast(
+                            self.room_code,
+                            WSEvent(type="ROUND_RESULT", payload=result.model_dump(mode="json")),
+                        )
+                    self.is_tie_break_vote = True
+                    self.tie_candidates = list(top_candidates)
+                    self.current_votes.clear()
+                    self.speaking_queue = list(top_candidates)
+                    self.current_speaker_id = self.speaking_queue.pop(0)
+                    await self._enter_phase(
+                        GamePhase.TIE_BREAKING,
+                        timeout_sec=0 if self.headless else self.config.tie_speak_timeout_sec,
+                    )
+                    entered_tie_breaking = True
+                else:
+                    result = RoundResultInfo(
+                        round_num=self.round_num,
+                        vote_counts=vote_counts,
+                        voters_by_target=voters_by_target,
+                        is_tie=True,
+                        tie_candidates=top_candidates,
+                        no_elimination_reason="平票重投仍平票，本輪無人出局",
+                    )
+                    await self._apply_round_result_locked(result)
 
-    async def _enter_round_result(self, result: RoundResultInfo) -> RoundResultInfo:
+        if entered_tie_breaking:
+            await self._on_speaker_turn_started()
+        elif self.headless:
+            await self.proceed_after_round_result()
+        else:
+            self._schedule_timer(self.round_result_delay_sec, self.proceed_after_round_result)
+        return result
+
+    async def _apply_round_result_locked(self, result: RoundResultInfo) -> None:
         self.last_round_result = result
         self.round_results.append(result)
         await self._enter_phase(
@@ -809,6 +924,9 @@ class GameEngine:
                 WSEvent(type="ROUND_RESULT", payload=result.model_dump(mode="json")),
             )
 
+    async def _enter_round_result(self, result: RoundResultInfo) -> RoundResultInfo:
+        async with self._state_lock:
+            await self._apply_round_result_locked(result)
         if self.headless:
             await self.proceed_after_round_result()
         else:
@@ -830,69 +948,114 @@ class GameEngine:
 
     async def proceed_after_round_result(self) -> None:
         """根據本輪結果判定勝負、觸發猜詞翻盤或進入下一輪。"""
-        if self.phase != GamePhase.ROUND_RESULT:
-            return
-        self._cancel_timer()
+        post_action: str | None = None
+        guess_spy: PlayerInternal | None = None
 
-        alive_civ, alive_spy = self._count_alive_by_role()
-
-        # 1. 臥底全滅
-        if alive_spy == 0:
-            eliminated_id = (
-                self.last_round_result.eliminated_player_id
-                if self.last_round_result
-                else None
-            )
-            if (
-                self.config.enable_guess_word
-                and eliminated_id is not None
-                and self.guess_word_result is None
-            ):
-                await self._enter_guess_word(eliminated_id)
+        async with self._state_lock:
+            if self.phase != GamePhase.ROUND_RESULT:
                 return
+            self._cancel_timer()
 
-            await self._finish_game(
-                WinnerSide.CIVILIAN_WIN,
-                reason_code="ALL_UNDERCOVERS_ELIMINATED",
-                reason="所有臥底皆已被投票出局，平民陣營獲勝！",
-            )
-            return
+            alive_civ, alive_spy = self._count_alive_by_role()
 
-        # 2. 臥底人數大於等於平民
-        if alive_spy >= alive_civ:
-            await self._finish_game(
-                WinnerSide.UNDERCOVER_WIN,
-                reason_code="UNDERCOVER_OUTNUMBERED",
-                reason=f"存活臥底人數（{alive_spy} 人）已大於等於平民（{alive_civ} 人），臥底陣營壓制獲勝！",
-            )
-            return
+            # 1. 臥底全滅
+            if alive_spy == 0:
+                eliminated_id = (
+                    self.last_round_result.eliminated_player_id
+                    if self.last_round_result
+                    else None
+                )
+                if (
+                    self.config.enable_guess_word
+                    and eliminated_id is not None
+                    and self.guess_word_result is None
+                ):
+                    self.guessing_player_id = eliminated_id
+                    await self._enter_phase(
+                        GamePhase.GUESS_WORD,
+                        timeout_sec=0 if self.headless else self.config.guess_word_timeout_sec,
+                    )
+                    if not self.headless:
+                        self._schedule_timer(
+                            float(self.config.guess_word_timeout_sec),
+                            self.fail_guess_word,
+                        )
+                    guess_spy = self.players[eliminated_id]
+                    post_action = "guess_word"
+                else:
+                    should_reveal = await self._apply_finish_game_locked(
+                        WinnerSide.CIVILIAN_WIN,
+                        reason_code="ALL_UNDERCOVERS_ELIMINATED",
+                        reason="所有臥底皆已被投票出局，平民陣營獲勝！",
+                    )
+                    if should_reveal:
+                        post_action = "reveal"
 
-        # 3. 達到最大回合上限，臥底存活勝利
-        if self.round_num >= self.config.max_rounds:
-            await self._finish_game(
-                WinnerSide.UNDERCOVER_WIN,
-                reason_code="MAX_ROUNDS_SURVIVED",
-                reason=f"撐滿最大 {self.config.max_rounds} 回合且仍有臥底存活，臥底潛伏獲勝！",
-            )
-            return
+            # 2. 臥底人數大於等於平民
+            elif alive_spy >= alive_civ:
+                should_reveal = await self._apply_finish_game_locked(
+                    WinnerSide.UNDERCOVER_WIN,
+                    reason_code="UNDERCOVER_OUTNUMBERED",
+                    reason=f"存活臥底人數（{alive_spy} 人）已大於等於平民（{alive_civ} 人），臥底陣營壓制獲勝！",
+                )
+                if should_reveal:
+                    post_action = "reveal"
 
-        # 4. 勝負未分，進入下一輪
-        self.round_num += 1
-        await self._begin_speaking_round()
+            # 3. 達到最大回合上限，臥底存活勝利
+            elif self.round_num >= self.config.max_rounds:
+                should_reveal = await self._apply_finish_game_locked(
+                    WinnerSide.UNDERCOVER_WIN,
+                    reason_code="MAX_ROUNDS_SURVIVED",
+                    reason=f"撐滿最大 {self.config.max_rounds} 回合且仍有臥底存活，臥底潛伏獲勝！",
+                )
+                if should_reveal:
+                    post_action = "reveal"
+
+            # 4. 勝負未分，進入下一輪
+            else:
+                self.round_num += 1
+                self.is_tie_break_vote = False
+                self.tie_candidates = []
+                self.current_votes.clear()
+                self.speaking_queue = [
+                    pid
+                    for pid in self.turn_order
+                    if pid in self.players and self.players[pid].is_alive
+                ]
+                if not self.speaking_queue:
+                    raise GameEngineError("場上已無存活玩家")
+                self.current_speaker_id = self.speaking_queue.pop(0)
+                await self._enter_phase(
+                    GamePhase.SPEAKING,
+                    timeout_sec=0 if self.headless else self.config.speak_timeout_sec,
+                )
+                post_action = "next_round"
+
+        if post_action == "guess_word" and guess_spy is not None:
+            if guess_spy.is_ai and self.ai_guess_word_hook is not None:
+                if self.headless:
+                    await self.ai_guess_word_hook(self, guess_spy)
+                else:
+                    self._spawn_background(self.ai_guess_word_hook(self, guess_spy))
+        elif post_action == "reveal":
+            await self.reveal_analysis()
+        elif post_action == "next_round":
+            await self._on_speaker_turn_started()
 
     async def _enter_guess_word(self, spy_player_id: str) -> None:
-        self.guessing_player_id = spy_player_id
-        await self._enter_phase(
-            GamePhase.GUESS_WORD,
-            timeout_sec=0 if self.headless else self.config.guess_word_timeout_sec,
-        )
-        if not self.headless:
-            self._schedule_timer(
-                float(self.config.guess_word_timeout_sec),
-                self.fail_guess_word,
+        async with self._state_lock:
+            self.guessing_player_id = spy_player_id
+            await self._enter_phase(
+                GamePhase.GUESS_WORD,
+                timeout_sec=0 if self.headless else self.config.guess_word_timeout_sec,
             )
+            if not self.headless:
+                self._schedule_timer(
+                    float(self.config.guess_word_timeout_sec),
+                    self.fail_guess_word,
+                )
+            spy = self.players[spy_player_id]
 
-        spy = self.players[spy_player_id]
         if spy.is_ai and self.ai_guess_word_hook is not None:
             if self.headless:
                 await self.ai_guess_word_hook(self, spy)
@@ -900,88 +1063,100 @@ class GameEngine:
                 self._spawn_background(self.ai_guess_word_hook(self, spy))
 
     async def submit_guess_word(self, player_id: str, guess: str) -> GuessWordResult:
-        if self.phase != GamePhase.GUESS_WORD:
-            raise GameEngineError("目前不在猜詞翻盤階段")
-        if player_id != self.guessing_player_id:
-            raise GameEngineError("僅剛出局的最後一名臥底可以猜詞")
-        if self.word_pair is None:
-            raise GameEngineError("詞彙組遺失")
+        should_reveal = False
+        async with self._state_lock:
+            if self.phase != GamePhase.GUESS_WORD:
+                raise GameEngineError("目前不在猜詞翻盤階段")
+            if player_id != self.guessing_player_id:
+                raise GameEngineError("僅剛出局的最後一名臥底可以猜詞")
+            if self.word_pair is None:
+                raise GameEngineError("詞彙組遺失")
 
-        self._cancel_timer()
-        cleaned = guess.strip()
-        target = self.word_pair.civilian
+            self._cancel_timer()
+            cleaned = guess.strip()
+            target = self.word_pair.civilian
 
-        is_match = exact_or_synonym_match(
-            cleaned, target, self.word_pair.civilian_synonyms
-        )
-        reason = "精確或同義詞命中" if is_match else ""
-
-        if not is_match and cleaned and self.fuzzy_word_matcher is not None:
-            try:
-                is_match, reason = await self.fuzzy_word_matcher(cleaned, target)
-            except Exception:  # noqa: BLE001
-                is_match = False
-                reason = "語意比對失敗，退回精確比對未命中"
-        elif not is_match:
-            reason = "未命中平民詞彙"
-
-        spy = self.players[player_id]
-        self.guess_word_result = GuessWordResult(
-            player_id=player_id,
-            nickname=spy.nickname,
-            guess=cleaned,
-            target_word=target,
-            is_match=is_match,
-            reason=reason,
-        )
-
-        if is_match:
-            await self._finish_game(
-                WinnerSide.UNDERCOVER_WIN,
-                reason_code="GUESS_WORD_FLIP",
-                reason=f"最後臥底「{spy.nickname}」出局後猜中平民詞「{target}」（作答：{cleaned}），成功逆轉翻盤！",
+            is_match = exact_or_synonym_match(
+                cleaned, target, self.word_pair.civilian_synonyms
             )
-        else:
-            await self._finish_game(
-                WinnerSide.CIVILIAN_WIN,
-                reason_code="GUESS_WORD_FAILED",
-                reason=f"最後臥底「{spy.nickname}」出局後猜詞「{cleaned or '未作答'}」失敗（正確為「{target}」），平民守住勝利！",
+            reason = "精確或同義詞命中" if is_match else ""
+
+            if not is_match and cleaned and self.fuzzy_word_matcher is not None:
+                try:
+                    is_match, reason = await self.fuzzy_word_matcher(cleaned, target)
+                except Exception:  # noqa: BLE001
+                    is_match = False
+                    reason = "語意比對失敗，退回精確比對未命中"
+            elif not is_match:
+                reason = "未命中平民詞彙"
+
+            spy = self.players[player_id]
+            result = GuessWordResult(
+                player_id=player_id,
+                nickname=spy.nickname,
+                guess=cleaned,
+                target_word=target,
+                is_match=is_match,
+                reason=reason,
             )
-        return self.guess_word_result
+            self.guess_word_result = result
+
+            if is_match:
+                should_reveal = await self._apply_finish_game_locked(
+                    WinnerSide.UNDERCOVER_WIN,
+                    reason_code="GUESS_WORD_FLIP",
+                    reason=f"最後臥底「{spy.nickname}」出局後猜中平民詞「{target}」（作答：{cleaned}），成功逆轉翻盤！",
+                )
+            else:
+                should_reveal = await self._apply_finish_game_locked(
+                    WinnerSide.CIVILIAN_WIN,
+                    reason_code="GUESS_WORD_FAILED",
+                    reason=f"最後臥底「{spy.nickname}」出局後猜詞「{cleaned or '未作答'}」失敗（正確為「{target}」），平民守住勝利！",
+                )
+
+        if should_reveal:
+            await self.reveal_analysis()
+        return result
 
     async def fail_guess_word(self) -> GuessWordResult:
-        if self.phase != GamePhase.GUESS_WORD:
-            raise GameEngineError("目前不在猜詞翻盤階段")
-        self._cancel_timer()
-        spy_id = self.guessing_player_id or ""
-        spy_name = self.players[spy_id].nickname if spy_id in self.players else ""
-        target = self.word_pair.civilian if self.word_pair else ""
-        self.guess_word_result = GuessWordResult(
-            player_id=spy_id,
-            nickname=spy_name,
-            guess="",
-            target_word=target,
-            is_match=False,
-            reason="猜詞超時或主持人判定翻盤失敗",
-        )
-        await self._finish_game(
-            WinnerSide.CIVILIAN_WIN,
-            reason_code="GUESS_WORD_TIMEOUT",
-            reason=f"最後臥底「{spy_name}」猜詞超時或放棄翻盤（平民詞為「{target}」），平民獲勝！",
-        )
-        return self.guess_word_result
+        should_reveal = False
+        async with self._state_lock:
+            if self.phase != GamePhase.GUESS_WORD:
+                raise GameEngineError("目前不在猜詞翻盤階段")
+            self._cancel_timer()
+            spy_id = self.guessing_player_id or ""
+            spy_name = self.players[spy_id].nickname if spy_id in self.players else ""
+            target = self.word_pair.civilian if self.word_pair else ""
+            result = GuessWordResult(
+                player_id=spy_id,
+                nickname=spy_name,
+                guess="",
+                target_word=target,
+                is_match=False,
+                reason="猜詞超時或主持人判定翻盤失敗",
+            )
+            self.guess_word_result = result
+            should_reveal = await self._apply_finish_game_locked(
+                WinnerSide.CIVILIAN_WIN,
+                reason_code="GUESS_WORD_TIMEOUT",
+                reason=f"最後臥底「{spy_name}」猜詞超時或放棄翻盤（平民詞為「{target}」），平民獲勝！",
+            )
+
+        if should_reveal:
+            await self.reveal_analysis()
+        return result
 
     # =========================================================================
     # 賽後猜 AI、揭曉與再開一局
     # =========================================================================
 
-    async def _finish_game(
+    async def _apply_finish_game_locked(
         self,
         winner: WinnerSide,
         *,
         reason_code: str = "GAME_OVER",
         reason: str = "",
-    ) -> None:
+    ) -> bool:
         self._cancel_timer()
         self.winner = winner
         self.win_reason_code = reason_code
@@ -992,9 +1167,23 @@ class GameEngine:
 
         # 無頭純 AI 批次模式直接進入 ANALYSIS_REVEAL；互動模式先進入 POST_GAME_GUESS_AI
         if self.headless and self.config.camp_mode == CampMode.ALL_AI:
+            return True
+        await self._enter_phase(GamePhase.POST_GAME_GUESS_AI)
+        return False
+
+    async def _finish_game(
+        self,
+        winner: WinnerSide,
+        *,
+        reason_code: str = "GAME_OVER",
+        reason: str = "",
+    ) -> None:
+        async with self._state_lock:
+            should_reveal = await self._apply_finish_game_locked(
+                winner, reason_code=reason_code, reason=reason
+            )
+        if should_reveal:
             await self.reveal_analysis()
-        else:
-            await self._enter_phase(GamePhase.POST_GAME_GUESS_AI)
 
     async def submit_ai_guess(
         self,
@@ -1004,88 +1193,103 @@ class GameEngine:
         *,
         is_final: bool = True,
     ) -> AIGuessRecord:
-        if guesser_type not in (ClientType.PLAYER, ClientType.SPECTATOR):
-            raise GameEngineError("僅玩家或觀眾可參與猜 AI 投票")
+        async with self._state_lock:
+            if guesser_type not in (ClientType.PLAYER, ClientType.SPECTATOR):
+                raise GameEngineError("僅玩家或觀眾可參與猜 AI 投票")
 
-        if is_final and self.phase != GamePhase.POST_GAME_GUESS_AI:
-            raise GameEngineError("目前不在賽後全班猜 AI 階段")
-        if not is_final and guesser_type != ClientType.SPECTATOR:
-            raise GameEngineError("僅觀眾可於對局進行中每輪標記猜測")
-        if not is_final and self.phase not in (
-            GamePhase.SPEAKING,
-            GamePhase.VOTING,
-            GamePhase.TIE_BREAKING,
-            GamePhase.ROUND_RESULT,
-        ):
-            raise GameEngineError("目前階段不可送出每輪觀眾猜測")
+            if is_final and self.phase != GamePhase.POST_GAME_GUESS_AI:
+                raise GameEngineError("目前不在賽後全班猜 AI 階段")
+            if not is_final and guesser_type != ClientType.SPECTATOR:
+                raise GameEngineError("僅觀眾可於對局進行中每輪標記猜測")
+            if not is_final and self.phase not in (
+                GamePhase.SPEAKING,
+                GamePhase.VOTING,
+                GamePhase.TIE_BREAKING,
+                GamePhase.ROUND_RESULT,
+            ):
+                raise GameEngineError("目前階段不可送出每輪觀眾猜測")
 
-        if guesser_type == ClientType.PLAYER:
-            guesser = self.players.get(guesser_id)
-            if guesser is None or guesser.is_ai:
-                raise GameEngineError("無效的玩家身分")
-            guesser_nickname = guesser.nickname
-        else:
-            spec = self.spectators.get(guesser_id)
-            if spec is None:
-                raise GameEngineError("無效的觀眾身分")
-            guesser_nickname = spec.nickname
+            if guesser_type == ClientType.PLAYER:
+                guesser = self.players.get(guesser_id)
+                if guesser is None or guesser.is_ai:
+                    raise GameEngineError("無效的玩家身分")
+                guesser_nickname = guesser.nickname
+            else:
+                spec = self.spectators.get(guesser_id)
+                if spec is None:
+                    raise GameEngineError("無效的觀眾身分")
+                guesser_nickname = spec.nickname
 
-        # 去重且過濾無效 ID，並限制最多選 ai_count 位（若 ai_count == 0 則允許空陣列）
-        unique_ids: list[str] = []
-        for pid in suspected_ai_ids:
-            if pid in self.players and pid != guesser_id and pid not in unique_ids:
-                unique_ids.append(pid)
-        max_picks = max(1, len(self.ai_players)) if self.ai_players else 0
-        if len(unique_ids) > max_picks:
-            unique_ids = unique_ids[:max_picks]
+            # 去重且過濾無效 ID，並限制最多選 ai_count 位（若 ai_count == 0 則允許空陣列）
+            unique_ids: list[str] = []
+            for pid in suspected_ai_ids:
+                if pid in self.players and pid != guesser_id and pid not in unique_ids:
+                    unique_ids.append(pid)
+            max_picks = max(1, len(self.ai_players)) if self.ai_players else 0
+            if len(unique_ids) > max_picks:
+                unique_ids = unique_ids[:max_picks]
 
-        true_ai_ids = {p.id for p in self.ai_players}
-        correct_count = sum(1 for pid in unique_ids if pid in true_ai_ids)
+            true_ai_ids = {p.id for p in self.ai_players}
+            correct_count = sum(1 for pid in unique_ids if pid in true_ai_ids)
 
-        # 若同一人在同一輪（或最終投票）重複送出，覆蓋最新選擇
-        self.ai_guesses = [
-            g
-            for g in self.ai_guesses
-            if not (
-                g.guesser_id == guesser_id
-                and g.is_final == is_final
-                and (is_final or g.round_num == self.round_num)
+            # 若同一人在同一輪（或最終投票）重複送出，覆蓋最新選擇
+            self.ai_guesses = [
+                g
+                for g in self.ai_guesses
+                if not (
+                    g.guesser_id == guesser_id
+                    and g.is_final == is_final
+                    and (is_final or g.round_num == self.round_num)
+                )
+            ]
+
+            record = AIGuessRecord(
+                guesser_id=guesser_id,
+                guesser_nickname=guesser_nickname,
+                guesser_type="player" if guesser_type == ClientType.PLAYER else "spectator",
+                round_num=self.round_num,
+                is_final=is_final,
+                guessed_ids=unique_ids,
+                correct_count=correct_count,
             )
-        ]
+            self.ai_guesses.append(record)
+            if self.db:
+                await self.db.save_ai_guess(
+                    self.room_code, record, game_number=self.game_number
+                )
 
-        record = AIGuessRecord(
-            guesser_id=guesser_id,
-            guesser_nickname=guesser_nickname,
-            guesser_type="player" if guesser_type == ClientType.PLAYER else "spectator",
-            round_num=self.round_num,
-            is_final=is_final,
-            guessed_ids=unique_ids,
-            correct_count=correct_count,
-        )
-        self.ai_guesses.append(record)
-        if self.db:
-            await self.db.save_ai_guess(self.room_code, record)
-
-        await self._broadcast_snapshots()
-        return record
+            await self._broadcast_snapshots()
+            return record
 
     async def start_post_game_guess_ai(self) -> None:
         """主控台手動切入全班猜 AI 階段。"""
-        self._cancel_timer()
-        await self._enter_phase(GamePhase.POST_GAME_GUESS_AI)
+        async with self._state_lock:
+            if self.phase == GamePhase.LOBBY:
+                raise GameEngineError("尚未開局，無法切入全班猜 AI")
+            self._cancel_timer()
+            self._cancel_active_ai_speech_task()
+            self.ai_busy_info = None
+            await self._enter_phase(GamePhase.POST_GAME_GUESS_AI)
 
     async def record_ai_trace(self, trace: AITraceRecord) -> None:
         self.ai_traces.append(trace)
         if self.db:
-            await self.db.save_ai_trace(self.room_code, trace)
+            await self.db.save_ai_trace(
+                self.room_code, trace, game_number=self.game_number
+            )
         # 僅即時推播更新給 Host 上帝視角，絕不傳給玩家／觀眾／投影幕
         if self.ws_manager:
-            host_snapshot = self.build_state_snapshot(ClientType.HOST, "host")
-            await self.ws_manager.broadcast(
-                self.room_code,
-                WSEvent(type="FULL_STATE_SYNC", payload=host_snapshot),
-                only_client_types={ClientType.HOST},
-            )
+            targets = {ClientType.HOST}
+            if self.phase == GamePhase.ANALYSIS_REVEAL:
+                targets.add(ClientType.PROJECTOR)
+            for ctype in targets:
+                cid = "host" if ctype == ClientType.HOST else "projector"
+                snap = self.build_state_snapshot(ctype, cid)
+                await self.ws_manager.broadcast(
+                    self.room_code,
+                    WSEvent(type="FULL_STATE_SYNC", payload=snap),
+                    only_client_types={ctype},
+                )
 
     async def record_lie_score(
         self,
@@ -1103,15 +1307,25 @@ class GameEngine:
         self.lie_scores.append(entry)
         if self.db:
             await self.db.save_lie_score(
-                self.room_code, round_num, player_id, speech_id, result
+                self.room_code,
+                round_num,
+                player_id,
+                speech_id,
+                result,
+                game_number=self.game_number,
             )
         if self.ws_manager:
-            host_snapshot = self.build_state_snapshot(ClientType.HOST, "host")
-            await self.ws_manager.broadcast(
-                self.room_code,
-                WSEvent(type="FULL_STATE_SYNC", payload=host_snapshot),
-                only_client_types={ClientType.HOST},
-            )
+            targets = {ClientType.HOST}
+            if self.phase == GamePhase.ANALYSIS_REVEAL:
+                targets.add(ClientType.PROJECTOR)
+            for ctype in targets:
+                cid = "host" if ctype == ClientType.HOST else "projector"
+                snap = self.build_state_snapshot(ctype, cid)
+                await self.ws_manager.broadcast(
+                    self.room_code,
+                    WSEvent(type="FULL_STATE_SYNC", payload=snap),
+                    only_client_types={ctype},
+                )
 
     def _compute_turing_group(self, guesses: list[AIGuessRecord]) -> dict[str, Any]:
         total_voters = len(guesses)
@@ -1177,9 +1391,7 @@ class GameEngine:
 
     def _resolve_effective_models(self) -> dict[str, Any]:
         """解析本局實際執行的 LLM 後端與模型名稱（補齊 config 中為 null 的預設值）。"""
-        from app.config import get_settings
-
-        settings = get_settings()
+        settings = self.settings or get_settings()
         player_provider = (
             "ollama"
             if settings.offline_mode
@@ -1286,62 +1498,87 @@ class GameEngine:
                 logger.warning("寫入對局匯出檔失敗：%s", exc)
 
     async def reveal_analysis(self) -> dict[str, Any]:
-        self._cancel_timer()
-        self._cancel_active_ai_speech_task()
-        self.ai_busy_info = None
-        if self.post_game_analyzer_hook is not None and self.post_game_summary is None:
-            try:
-                self.post_game_summary = await self.post_game_analyzer_hook(self)
-            except Exception:  # noqa: BLE001
-                self.post_game_summary = None
+        async with self._state_lock:
+            if self.phase == GamePhase.LOBBY:
+                raise GameEngineError("尚未開局，無法揭曉賽局")
+            if self.phase == GamePhase.ANALYSIS_REVEAL or self._revealing:
+                return self.build_reveal_payload()
+            self._revealing = True
+            self._cancel_timer()
+            self._cancel_active_ai_speech_task()
+            self.ai_busy_info = None
 
-        reveal = self.build_reveal_payload()
-        await self._archive_game(reveal)
-        await self._enter_phase(GamePhase.ANALYSIS_REVEAL)
-        if self.ws_manager:
-            await self.ws_manager.broadcast(
-                self.room_code,
-                WSEvent(type="REVEAL_DATA", payload=reveal),
-            )
-        return reveal
+        try:
+            pending = [t for t in list(self._scoring_tasks) if not t.done()]
+            if pending:
+                _, still_pending = await asyncio.wait(pending, timeout=18.0)
+                if still_pending:
+                    logger.warning("揭曉時仍有 %d 筆背景測謊尚未完成", len(still_pending))
+
+            if self.post_game_analyzer_hook is not None and self.post_game_summary is None:
+                try:
+                    self.post_game_summary = await self.post_game_analyzer_hook(self)
+                except Exception:
+                    logger.exception("賽後分析模組執行失敗")
+                    self.post_game_summary = None
+
+            async with self._state_lock:
+                reveal = self.build_reveal_payload()
+                await self._archive_game(reveal)
+                await self._enter_phase(GamePhase.ANALYSIS_REVEAL)
+                if self.ws_manager:
+                    await self.ws_manager.broadcast(
+                        self.room_code,
+                        WSEvent(type="REVEAL_DATA", payload=reveal),
+                    )
+                return reveal
+        finally:
+            self._revealing = False
 
     async def restart_to_lobby(self) -> None:
         """保留已加入的真人玩家與觀眾，重置對局回到 LOBBY 並遞增局號。"""
-        self._cancel_timer()
-        self._cancel_active_ai_speech_task()
-        self.ai_busy_info = None
-        self.game_number += 1
-        self.phase = GamePhase.LOBBY
-        self.round_num = 0
-        self.word_pair = None
-        self.winner = None
-        self.win_reason_code = None
-        self.win_reason = None
-        self.deadline_ts = None
-        self.turn_order.clear()
-        self.speaking_queue.clear()
-        self.current_speaker_id = None
-        self.is_tie_break_vote = False
-        self.tie_candidates.clear()
-        self.current_votes.clear()
-        self.last_round_result = None
-        self.guessing_player_id = None
-        self.guess_word_result = None
-        self.speeches.clear()
-        self.votes.clear()
-        self.round_results.clear()
-        self.ai_traces.clear()
-        self.lie_scores.clear()
-        self.ai_guesses.clear()
-        self.post_game_summary = None
+        async with self._state_lock:
+            self._cancel_timer()
+            self._cancel_active_ai_speech_task()
+            for task in list(self._scoring_tasks):
+                if not task.done():
+                    task.cancel()
+            self._scoring_tasks.clear()
+            self._revealing = False
+            self.ai_busy_info = None
+            self.game_number += 1
+            self.phase = GamePhase.LOBBY
+            self.round_num = 0
+            self.word_pair = None
+            self.winner = None
+            self.win_reason_code = None
+            self.win_reason = None
+            self.deadline_ts = None
+            self.turn_order.clear()
+            self.speaking_queue.clear()
+            self.current_speaker_id = None
+            self.is_tie_break_vote = False
+            self.tie_candidates.clear()
+            self.current_votes.clear()
+            self.last_round_result = None
+            self.guessing_player_id = None
+            self.guess_word_result = None
+            self.speeches.clear()
+            self.votes.clear()
+            self.round_results.clear()
+            self.ai_traces.clear()
+            self.lie_scores.clear()
+            self.ai_guesses.clear()
+            self.post_game_summary = None
 
-        for p in self.players.values():
-            p.role = None
-            p.word = None
-            p.is_alive = True
+            for p in self.players.values():
+                p.role = None
+                p.word = None
+                p.is_alive = True
 
-        self._sync_ai_players()
-        await self._broadcast_snapshots()
+            self._sync_ai_players()
+            await self._persist_room()
+            await self._broadcast_snapshots()
 
     # =========================================================================
     # 角色隔離狀態快照 (FULL_STATE_SYNC)
@@ -1352,15 +1589,30 @@ class GameEngine:
         is_host = client_type == ClientType.HOST
         is_revealed = self.phase == GamePhase.ANALYSIS_REVEAL
         show_secrets = is_host or is_revealed
+        lobby_anonymized = self.phase == GamePhase.LOBBY and not is_host
 
-        players_data = [
-            (
-                p.to_reveal(has_voted=(p.id in self.current_votes)).model_dump(mode="json")
-                if show_secrets
-                else p.to_public(has_voted=(p.id in self.current_votes)).model_dump(mode="json")
-            )
-            for p in self.ordered_players
-        ]
+        if lobby_anonymized:
+            ordered_humans = sorted(self.human_players, key=lambda p: p.seat_index)
+            players_data = []
+            for idx, p in enumerate(ordered_humans, start=1):
+                is_self = client_type == ClientType.PLAYER and p.id == client_id
+                pub = p.to_public(has_voted=(p.id in self.current_votes)).model_dump(mode="json")
+                pub["seat_index"] = idx
+                if not is_self:
+                    pub["id"] = f"anon_{idx}"
+                    pub["nickname"] = f"神秘玩家 #{idx}"
+                players_data.append(pub)
+        else:
+            players_data = [
+                (
+                    p.to_reveal(has_voted=(p.id in self.current_votes)).model_dump(mode="json")
+                    if show_secrets
+                    else p.to_public(has_voted=(p.id in self.current_votes)).model_dump(
+                        mode="json"
+                    )
+                )
+                for p in self.ordered_players
+            ]
 
         final_voters_count = sum(1 for g in self.ai_guesses if g.is_final)
         final_player_voters = sum(
@@ -1374,6 +1626,7 @@ class GameEngine:
             "room_code": self.room_code,
             "game_number": self.game_number,
             "phase": self.phase.value,
+            "lobby_anonymized": lobby_anonymized,
             "round_num": self.round_num,
             "deadline_ts": self.deadline_ts,
             "current_speaker_id": self.current_speaker_id,
@@ -1403,6 +1656,7 @@ class GameEngine:
             "final_spectator_ai_guess_count": final_spectator_voters,
             "config_public": {
                 "total_players": self.config.total_players,
+                "max_human_slots": self.max_human_slots,
                 "undercover_count": self.config.undercover_count,
                 "enable_guess_word": self.config.enable_guess_word,
                 "max_rounds": self.config.max_rounds,
@@ -1561,6 +1815,10 @@ class GameEngine:
     def cleanup(self) -> None:
         self._cancel_timer()
         self._cancel_active_ai_speech_task()
+        for task in list(self._scoring_tasks):
+            if not task.done():
+                task.cancel()
+        self._scoring_tasks.clear()
         for task in list(self._background_tasks):
             if not task.done():
                 task.cancel()
