@@ -545,3 +545,124 @@ async def test_privacy_filtering_and_host_rescue(tmp_path: Path) -> None:
         assert p2.id in engine.players
     finally:
         await db.close()
+
+
+# =============================================================================
+# 7. 真實計時器回歸測試：超時自動推進、二次平票不卡死、玩家/觀眾拆算與永久歸檔
+# =============================================================================
+
+
+async def test_real_timer_timeout_and_second_tie_never_hang(tmp_path: Path) -> None:
+    """驗證非 headless 模式下，真實 asyncio 計時器不會因自取消而卡死。"""
+    import asyncio
+
+    db = Database(tmp_path / "timer_test.db")
+    await db.connect()
+
+    async def slow_hanging_ai(eng: GameEngine, player: Any) -> None:
+        # 模擬 AI 冷啟動或卡頓很久（超過發言超時）
+        await asyncio.sleep(10.0)
+
+    try:
+        config = RoomConfig(
+            total_players=4,
+            ai_count=1,
+            undercover_count=1,
+            camp_mode=CampMode.GUARANTEE_AI_UNDERCOVER,
+            speak_timeout_sec=5,  # 會由下方覆寫縮短加速測試
+            vote_timeout_sec=5,
+            tie_speak_timeout_sec=5,
+            enable_guess_word=False,
+        )
+        engine = GameEngine(
+            room_code="TIME",
+            host_token="h",
+            projector_token="p",
+            config=config,
+            word_bank=[SAMPLE_PAIR],
+            db=db,
+            headless=False,
+            rng=random.Random(9),
+            ai_speech_hook=slow_hanging_ai,
+        )
+        # 縮短所有真實計時器至極短時間以驗證真實 async callback 執行鏈
+        engine.assigning_delay_sec = 0.05
+        engine.reading_buffer_sec = 0.05
+        engine.round_result_delay_sec = 0.05
+        engine.config.speak_timeout_sec = 1  # 會在下方手動以 0.15s 測試
+        engine.exports_dir = tmp_path / "exports"
+        await engine._persist_room()
+
+        await engine.add_human_player("玩家甲")
+        await engine.add_human_player("玩家乙")
+        await engine.add_human_player("玩家丙")
+        spec = await engine.add_spectator("觀眾丁")
+
+        await engine.start_game(SAMPLE_PAIR)
+        assert engine.phase == GamePhase.ASSIGNING
+
+        # 1. 等待 ASSIGNING 計時器自動推進至 SPEAKING
+        await asyncio.sleep(0.15)
+        assert engine.phase == GamePhase.SPEAKING
+
+        # 2. 驗證發言超時回呼能順利推進（不會自取消卡死！）
+        first_speaker = engine.current_speaker_id
+        assert first_speaker is not None
+        engine._schedule_timer(0.05, engine._on_speak_timeout, expected_speaker=first_speaker)
+        await asyncio.sleep(0.15)
+        assert engine.current_speaker_id != first_speaker
+        assert engine.speeches[-1].is_timeout is True
+
+        # 其餘人快速發言完畢，等 reading_buffer 自動進 VOTING
+        while engine.phase == GamePhase.SPEAKING and engine.current_speaker_id is not None:
+            await engine.submit_speech(engine.current_speaker_id, "喝起來順口")
+        await asyncio.sleep(0.15)
+        assert engine.phase == GamePhase.VOTING
+
+        # 3. 製造第 1 次平票 -> PK -> 第 2 次平票 -> ROUND_RESULT 計時器自動進入第 2 輪！
+        p1, p2, p3, p4 = engine.ordered_players
+        await engine.submit_vote(p1.id, p2.id)
+        await engine.submit_vote(p2.id, p1.id)
+        await engine.submit_vote(p3.id, p1.id)
+        await engine.submit_vote(p4.id, p2.id)
+        assert engine.phase == GamePhase.TIE_BREAKING
+
+        while engine.phase == GamePhase.TIE_BREAKING and engine.current_speaker_id is not None:
+            await engine.submit_speech(engine.current_speaker_id, "PK補充說明")
+        await asyncio.sleep(0.15)
+        assert engine.phase == GamePhase.VOTING
+        assert engine.is_tie_break_vote is True
+
+        await engine.submit_vote(p1.id, p2.id)
+        await engine.submit_vote(p2.id, p1.id)
+        await engine.submit_vote(p3.id, p1.id)
+        await engine.submit_vote(p4.id, p2.id)
+        assert engine.phase == GamePhase.ROUND_RESULT
+
+        # 關鍵驗證：ROUND_RESULT 過場計時器必須自動進入第 2 輪 SPEAKING，不可卡住！
+        await asyncio.sleep(0.15)
+        assert engine.phase == GamePhase.SPEAKING
+        assert engine.round_num == 2
+
+        # 4. 驗證玩家 vs 觀眾分開統計與永久歸檔
+        await engine.start_post_game_guess_ai()
+        ai_id = engine.ai_players[0].id
+        human_0 = engine.human_players[0]
+        await engine.submit_ai_guess(human_0.id, ClientType.PLAYER, [ai_id], is_final=True)
+        await engine.submit_ai_guess(spec.id, ClientType.SPECTATOR, [human_0.id], is_final=True)
+
+        reveal = await engine.reveal_analysis()
+        turing = reveal["turing_stats"]
+        assert turing["players_only"]["total_voters"] == 1
+        assert turing["players_only"]["perfect_match_rate"] == 100.0
+        assert turing["spectators_only"]["total_voters"] == 1
+        assert turing["spectators_only"]["perfect_match_rate"] == 0.0
+
+        # 確認已自動落盤至 SQLite game_archives 與 JSON 匯出檔
+        archives = await db.list_game_archives()
+        assert len(archives) == 1
+        assert engine.last_export_path is not None
+        assert Path(engine.last_export_path).exists()
+        engine.cleanup()
+    finally:
+        await db.close()

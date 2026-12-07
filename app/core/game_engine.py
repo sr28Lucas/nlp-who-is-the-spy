@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import logging
 import random
 import secrets
 import time
 from collections import Counter
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
+from app.config import PROJECT_ROOT
 from app.core.validator import exact_or_synonym_match, validate_human_speech
 from app.core.ws_manager import ConnectionManager
 from app.models.database import Database
@@ -33,8 +38,10 @@ from app.models.schemas import (
     WSEvent,
 )
 
-# 預設台灣大學生風格 AI 暱稱池（與真人無異，避免暴露 AI 身分）
-DEFAULT_AI_NICKNAMES = [
+logger = logging.getLogger(__name__)
+
+# 真人與 AI 共用的台灣大學生風格預設暱稱池（同風格避免靠名字辨識 AI）
+SHARED_NICKNAME_POOL = [
     "阿傑",
     "小魚",
     "奶茶控",
@@ -47,7 +54,26 @@ DEFAULT_AI_NICKNAMES = [
     "包子",
     "阿凱",
     "芋圓",
+    "早八超人",
+    "微糖去冰",
+    "蛋餅加起司",
+    "宵夜獵人",
+    "拿鐵人",
+    "泡麵專家",
+    "抹茶控",
+    "雞排加辣",
+    "布丁狗",
+    "貓奴",
+    "咖啡因",
+    "冬瓜茶",
+    "鹹酥雞",
+    "薯條",
+    "豆花",
+    "小宇",
+    "阿宏",
+    "毛豆",
 ]
+DEFAULT_AI_NICKNAMES = SHARED_NICKNAME_POOL
 
 # AI 微語氣風格標籤（讓同局多位 AI 說話節奏不完全相同）
 AI_STYLE_TAGS = [
@@ -148,8 +174,19 @@ class GameEngine:
 
         # 背景任務與計時器
         self._phase_timer: asyncio.Task[None] | None = None
+        self._active_ai_speech_task: asyncio.Task[Any] | None = None
         self._background_tasks: set[asyncio.Task[Any]] = set()
         self._speech_seq: int = 0
+        self.game_number: int = 1
+        self.ai_busy_info: dict[str, Any] | None = None
+        self.last_archive_id: str | None = None
+        self.last_export_path: str | None = None
+        self.exports_dir: Path | None = None if headless else (PROJECT_ROOT / "data" / "exports")
+
+        # 過場時間（互動模式預設值，單元測試可覆寫縮短）
+        self.assigning_delay_sec: float = 3.0
+        self.reading_buffer_sec: float = 3.0
+        self.round_result_delay_sec: float = 4.0
 
         # 初始化 AI 座位（大廳中即混入，避免真人分辨）
         self._sync_ai_players()
@@ -415,7 +452,10 @@ class GameEngine:
                 await self.db.upsert_player(self.room_code, p)
 
         # 進入 ASSIGNING 階段並私密推送詞彙
-        await self._enter_phase(GamePhase.ASSIGNING, timeout_sec=0 if self.headless else 3)
+        await self._enter_phase(
+            GamePhase.ASSIGNING,
+            timeout_sec=0 if self.headless else int(self.assigning_delay_sec),
+        )
 
         if self.ws_manager:
             for p in shuffled:
@@ -429,7 +469,7 @@ class GameEngine:
         if self.headless:
             await self._begin_speaking_round()
         else:
-            self._schedule_timer(3.0, self._begin_speaking_round)
+            self._schedule_timer(self.assigning_delay_sec, self._begin_speaking_round)
 
     # =========================================================================
     # 發言階段 (SPEAKING / TIE_BREAKING)
@@ -483,7 +523,11 @@ class GameEngine:
             if self.headless:
                 await self.ai_speech_hook(self, speaker)
             else:
-                self._spawn_background(self.ai_speech_hook(self, speaker))
+                self._cancel_active_ai_speech_task()
+                task = asyncio.create_task(self.ai_speech_hook(self, speaker))
+                self._active_ai_speech_task = task
+                self._background_tasks.add(task)
+                task.add_done_callback(self._background_tasks.discard)
 
     async def _on_speak_timeout(self, expected_speaker: str | None = None) -> None:
         if self.phase not in (GamePhase.SPEAKING, GamePhase.TIE_BREAKING):
@@ -527,6 +571,8 @@ class GameEngine:
                 return False, err
 
         self._cancel_timer()
+        self._cancel_active_ai_speech_task()
+        self.ai_busy_info = None
         self._speech_seq += 1
         speech = SpeechRecord(
             id=self._speech_seq,
@@ -571,10 +617,10 @@ class GameEngine:
             if self.headless:
                 await self._enter_voting()
             else:
-                # 最後一位發言完畢後給予 3 秒閱讀緩衝
-                self.deadline_ts = time.time() + 3.0
+                # 最後一位發言完畢後給予閱讀緩衝
+                self.deadline_ts = time.time() + self.reading_buffer_sec
                 await self._broadcast_snapshots()
-                self._schedule_timer(3.0, self._enter_voting)
+                self._schedule_timer(self.reading_buffer_sec, self._enter_voting)
 
         return True, None
 
@@ -750,7 +796,7 @@ class GameEngine:
         self.round_results.append(result)
         await self._enter_phase(
             GamePhase.ROUND_RESULT,
-            timeout_sec=0 if self.headless else 4,
+            timeout_sec=0 if self.headless else int(self.round_result_delay_sec),
         )
         if self.ws_manager:
             await self.ws_manager.broadcast(
@@ -761,7 +807,7 @@ class GameEngine:
         if self.headless:
             await self.proceed_after_round_result()
         else:
-            self._schedule_timer(4.0, self.proceed_after_round_result)
+            self._schedule_timer(self.round_result_delay_sec, self.proceed_after_round_result)
         return result
 
     # =========================================================================
@@ -1026,17 +1072,14 @@ class GameEngine:
                 only_client_types={ClientType.HOST},
             )
 
-    def compute_turing_stats(self) -> dict[str, Any]:
-        """計算全班猜誰是 AI 的最終統計（圖靈測試結果）。"""
-        final_guesses = [g for g in self.ai_guesses if g.is_final]
-        total_voters = len(final_guesses)
+    def _compute_turing_group(self, guesses: list[AIGuessRecord]) -> dict[str, Any]:
+        total_voters = len(guesses)
         ai_count = len(self.ai_players)
         perfect_match_count = sum(
-            1 for g in final_guesses if ai_count > 0 and g.correct_count == ai_count
+            1 for g in guesses if ai_count > 0 and g.correct_count == ai_count
         )
-
         suspected_counts: dict[str, int] = {p.id: 0 for p in self.ordered_players}
-        for g in final_guesses:
+        for g in guesses:
             for pid in g.guessed_ids:
                 if pid in suspected_counts:
                     suspected_counts[pid] += 1
@@ -1053,7 +1096,6 @@ class GameEngine:
             }
             for p in self.ordered_players
         ]
-
         return {
             "total_voters": total_voters,
             "ai_count": ai_count,
@@ -1062,6 +1104,24 @@ class GameEngine:
             if total_voters > 0
             else 0.0,
             "player_suspicion_rates": player_suspicion_rates,
+        }
+
+    def compute_turing_stats(self) -> dict[str, Any]:
+        """計算全班猜誰是 AI 的最終統計（同步拆分場上真人玩家 vs 場外觀眾）。"""
+        final_guesses = [g for g in self.ai_guesses if g.is_final]
+        player_guesses = [g for g in final_guesses if g.guesser_type == "player"]
+        spectator_guesses = [g for g in final_guesses if g.guesser_type == "spectator"]
+
+        combined = self._compute_turing_group(final_guesses)
+        players_only = self._compute_turing_group(player_guesses)
+        players_only["eligible_voters"] = len(self.human_players)
+        spectators_only = self._compute_turing_group(spectator_guesses)
+        spectators_only["eligible_voters"] = len(self.spectators)
+
+        return {
+            **combined,
+            "players_only": players_only,
+            "spectators_only": spectators_only,
             "voter_results": [
                 {
                     "guesser_id": g.guesser_id,
@@ -1075,9 +1135,12 @@ class GameEngine:
         }
 
     def build_reveal_payload(self) -> dict[str, Any]:
-        """組裝賽後完整揭曉與復盤資料（僅在 ANALYSIS_REVEAL 或 Host 使用）。"""
+        """組裝賽後完整揭曉與復盤資料（含所有對局原始資料，可供匯出分析）。"""
         return {
+            "archive_id": self.last_archive_id,
             "room_code": self.room_code,
+            "game_number": self.game_number,
+            "config": self.config.model_dump(mode="json"),
             "winner": self.winner.value if self.winner else None,
             "word_pair": self.word_pair.model_dump(mode="json") if self.word_pair else None,
             "players": [
@@ -1085,6 +1148,7 @@ class GameEngine:
                 for p in self.ordered_players
             ],
             "speeches": [s.model_dump(mode="json") for s in self.speeches],
+            "votes": [v.model_dump(mode="json") for v in self.votes],
             "round_results": [r.model_dump(mode="json") for r in self.round_results],
             "guess_word_result": (
                 self.guess_word_result.model_dump(mode="json")
@@ -1093,20 +1157,55 @@ class GameEngine:
             ),
             "ai_traces": [t.model_dump(mode="json") for t in self.ai_traces],
             "lie_scores": list(self.lie_scores),
+            "ai_guesses": [g.model_dump(mode="json") for g in self.ai_guesses],
             "turing_stats": self.compute_turing_stats(),
             "post_game_summary": self.post_game_summary,
         }
 
+    async def _archive_game(self, reveal: dict[str, Any]) -> None:
+        """將完整對局資料永久保存至 SQLite game_archives 與 data/exports/*.json。"""
+        ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+        archive_id = f"{self.room_code}_g{self.game_number}_{ts}"
+        self.last_archive_id = archive_id
+        reveal["archive_id"] = archive_id
+        reveal["archived_at"] = datetime.now(UTC).isoformat()
+
+        if self.db:
+            await self.db.save_game_archive(
+                archive_id=archive_id,
+                room_code=self.room_code,
+                game_number=self.game_number,
+                winner=self.winner.value if self.winner else None,
+                civilian_word=self.word_pair.civilian if self.word_pair else None,
+                undercover_word=self.word_pair.undercover if self.word_pair else None,
+                payload=reveal,
+            )
+
+        if self.exports_dir is not None:
+            try:
+                self.exports_dir.mkdir(parents=True, exist_ok=True)
+                out_file = self.exports_dir / f"{archive_id}.json"
+                out_file.write_text(
+                    json.dumps(reveal, ensure_ascii=False, indent=2),
+                    encoding="utf-8",
+                )
+                self.last_export_path = str(out_file)
+            except OSError as exc:
+                logger.warning("寫入對局匯出檔失敗：%s", exc)
+
     async def reveal_analysis(self) -> dict[str, Any]:
         self._cancel_timer()
+        self._cancel_active_ai_speech_task()
+        self.ai_busy_info = None
         if self.post_game_analyzer_hook is not None and self.post_game_summary is None:
             try:
                 self.post_game_summary = await self.post_game_analyzer_hook(self)
             except Exception:  # noqa: BLE001
                 self.post_game_summary = None
 
-        await self._enter_phase(GamePhase.ANALYSIS_REVEAL)
         reveal = self.build_reveal_payload()
+        await self._archive_game(reveal)
+        await self._enter_phase(GamePhase.ANALYSIS_REVEAL)
         if self.ws_manager:
             await self.ws_manager.broadcast(
                 self.room_code,
@@ -1115,8 +1214,11 @@ class GameEngine:
         return reveal
 
     async def restart_to_lobby(self) -> None:
-        """保留已加入的真人玩家與觀眾，重置對局回到 LOBBY。"""
+        """保留已加入的真人玩家與觀眾，重置對局回到 LOBBY 並遞增局號。"""
         self._cancel_timer()
+        self._cancel_active_ai_speech_task()
+        self.ai_busy_info = None
+        self.game_number += 1
         self.phase = GamePhase.LOBBY
         self.round_num = 0
         self.word_pair = None
@@ -1167,9 +1269,16 @@ class GameEngine:
         ]
 
         final_voters_count = sum(1 for g in self.ai_guesses if g.is_final)
+        final_player_voters = sum(
+            1 for g in self.ai_guesses if g.is_final and g.guesser_type == "player"
+        )
+        final_spectator_voters = sum(
+            1 for g in self.ai_guesses if g.is_final and g.guesser_type == "spectator"
+        )
 
         snapshot: dict[str, Any] = {
             "room_code": self.room_code,
+            "game_number": self.game_number,
             "phase": self.phase.value,
             "round_num": self.round_num,
             "deadline_ts": self.deadline_ts,
@@ -1179,6 +1288,7 @@ class GameEngine:
             "guessing_player_id": self.guessing_player_id,
             "winner": self.winner.value if self.winner else None,
             "players": players_data,
+            "human_player_count": len(self.human_players),
             "spectator_count": len(self.spectators),
             "speeches": [s.model_dump(mode="json") for s in self.speeches],
             "last_round_result": (
@@ -1193,6 +1303,8 @@ class GameEngine:
             ),
             "ai_count": len(self.ai_players),
             "final_ai_guess_count": final_voters_count,
+            "final_player_ai_guess_count": final_player_voters,
+            "final_spectator_ai_guess_count": final_spectator_voters,
             "config_public": {
                 "total_players": self.config.total_players,
                 "undercover_count": self.config.undercover_count,
@@ -1235,6 +1347,8 @@ class GameEngine:
             )
             snapshot["ai_traces"] = [t.model_dump(mode="json") for t in self.ai_traces]
             snapshot["lie_scores"] = list(self.lie_scores)
+            snapshot["ai_busy_info"] = self.ai_busy_info
+            snapshot["last_archive_id"] = self.last_archive_id
             snapshot["spectators"] = [
                 {"id": s.id, "nickname": s.nickname, "connected": s.connected}
                 for s in self.spectators.values()
@@ -1298,18 +1412,50 @@ class GameEngine:
         self._cancel_timer()
 
         async def _runner() -> None:
+            current = asyncio.current_task()
             try:
                 await asyncio.sleep(delay_sec)
+                if self._phase_timer is current:
+                    self._phase_timer = None
                 await callback(**kwargs)
             except asyncio.CancelledError:
                 return
+            except Exception:
+                logger.exception("計時器回呼 %s 執行失敗", callback.__name__)
 
         self._phase_timer = asyncio.create_task(_runner())
 
     def _cancel_timer(self) -> None:
-        if self._phase_timer is not None and not self._phase_timer.done():
+        current = asyncio.current_task()
+        if (
+            self._phase_timer is not None
+            and not self._phase_timer.done()
+            and self._phase_timer is not current
+        ):
             self._phase_timer.cancel()
-        self._phase_timer = None
+        if self._phase_timer is not current:
+            self._phase_timer = None
+
+    def _cancel_active_ai_speech_task(self) -> None:
+        current = asyncio.current_task()
+        if (
+            self._active_ai_speech_task is not None
+            and not self._active_ai_speech_task.done()
+            and self._active_ai_speech_task is not current
+        ):
+            self._active_ai_speech_task.cancel()
+        if self._active_ai_speech_task is not current:
+            self._active_ai_speech_task = None
+
+    async def set_ai_busy(self, info: dict[str, Any] | None) -> None:
+        """更新 AI 推論緩衝狀態並通知主控台（絕不向玩家或投影幕洩漏 AI 身分）。"""
+        self.ai_busy_info = info
+        if self.ws_manager:
+            await self.ws_manager.broadcast(
+                self.room_code,
+                WSEvent(type="AI_STATUS", payload=info or {"status": "idle"}),
+                only_client_types={ClientType.HOST},
+            )
 
     def _spawn_background(self, coro: Awaitable[Any]) -> None:
         task = asyncio.create_task(coro)
@@ -1318,6 +1464,7 @@ class GameEngine:
 
     def cleanup(self) -> None:
         self._cancel_timer()
+        self._cancel_active_ai_speech_task()
         for task in list(self._background_tasks):
             if not task.done():
                 task.cancel()

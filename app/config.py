@@ -33,10 +33,13 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-4-hydrogen"
     gemini_analyzer_model: str = "gemini-3.5-flash-lite"
 
-    # Ollama 本地模型
+    # Ollama 本地模型（num_ctx=4096 足夠 6 人 5 輪對局且避免吃爆 VRAM）
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "qwen3.5:9b"
     ollama_analyzer_model: str = "qwen3.5:9b"
+    ollama_num_ctx: int = 4096
+    ollama_keep_alive: str = "30m"
+    ollama_auto_warmup: bool = True
 
     # 資料庫與詞庫路徑
     database_path: str = "data/game.db"

@@ -32,6 +32,7 @@ const els = {
   guessAiSection: document.getElementById("guessAiSection"),
   guessAiWinnerBadge: document.getElementById("guessAiWinnerBadge"),
   guessAiVoteCounter: document.getElementById("guessAiVoteCounter"),
+  guessAiSplitCounter: document.getElementById("guessAiSplitCounter"),
   revealSection: document.getElementById("revealSection"),
   revealHeaderCard: document.getElementById("revealHeaderCard"),
   revealIdentityRow: document.getElementById("revealIdentityRow"),
@@ -44,7 +45,10 @@ const els = {
 
 let state = null;
 let selectedAiTabId = null;
+let selectedTuringScope = "all";
 let turingChartInstance = null;
+let turnStartedAt = Date.now();
+let lastSpeakerId = null;
 
 async function fetchQr() {
   try {
@@ -140,11 +144,38 @@ function renderReveal(rev) {
       .join("");
   }
 
-  // 3. Chart.js 圖靈測試得票率圖表
-  const stats = rev.turing_stats || { total_voters: 0, perfect_match_rate: 0, player_suspicion_rates: [] };
-  els.turingRateBadge.textContent = `全對率 ${stats.perfect_match_rate}%（共 ${stats.total_voters} 人投票）`;
+  // 3. Chart.js 圖靈測試得票率圖表（支援全部／僅場上玩家／僅場外觀眾切換）
+  const stats = rev.turing_stats || {
+    total_voters: 0,
+    perfect_match_rate: 0,
+    player_suspicion_rates: [],
+    players_only: { total_voters: 0, perfect_match_rate: 0, player_suspicion_rates: [] },
+    spectators_only: { total_voters: 0, perfect_match_rate: 0, player_suspicion_rates: [] },
+  };
+  const pOnly = stats.players_only || { total_voters: 0, perfect_match_rate: 0, player_suspicion_rates: [] };
+  const sOnly = stats.spectators_only || { total_voters: 0, perfect_match_rate: 0, player_suspicion_rates: [] };
 
-  const rates = stats.player_suspicion_rates || [];
+  els.turingRateBadge.textContent =
+    `全體全對率 ${stats.perfect_match_rate}%（${stats.total_voters}人）｜場上玩家 ${pOnly.perfect_match_rate}%（${pOnly.total_voters}人）｜場外觀眾 ${sOnly.perfect_match_rate}%（${sOnly.total_voters}人）`;
+
+  document.querySelectorAll(".turing-scope-btn").forEach((btn) => {
+    const active = btn.dataset.turingScope === selectedTuringScope;
+    btn.className = active
+      ? "turing-scope-btn px-2.5 py-1 rounded-lg bg-sky-500 text-slate-950"
+      : "turing-scope-btn px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300 hover:bg-slate-700";
+    btn.onclick = () => {
+      selectedTuringScope = btn.dataset.turingScope;
+      renderReveal(rev);
+    };
+  });
+
+  const activeGroup =
+    selectedTuringScope === "players"
+      ? pOnly
+      : selectedTuringScope === "spectators"
+        ? sOnly
+        : stats;
+  const rates = activeGroup.player_suspicion_rates || [];
   if (typeof window.Chart !== "undefined" && rates.length) {
     const ctx = document.getElementById("turingChart").getContext("2d");
     if (turingChartInstance) turingChartInstance.destroy();
@@ -333,10 +364,19 @@ function render() {
     }
   }
 
+  if (state.current_speaker_id !== lastSpeakerId) {
+    lastSpeakerId = state.current_speaker_id;
+    turnStartedAt = Date.now();
+    els.typingBanner.classList.add("hidden");
+  }
+
   if (state.phase === "POST_GAME_GUESS_AI") {
     els.guessAiWinnerBadge.textContent =
       state.winner === "CIVILIAN_WIN" ? "本局勝負：平民陣營獲勝！" : "本局勝負：臥底陣營獲勝！";
     els.guessAiVoteCounter.textContent = `${state.final_ai_guess_count} 人已送出`;
+    if (els.guessAiSplitCounter) {
+      els.guessAiSplitCounter.textContent = `場上真人玩家 ${state.final_player_ai_guess_count || 0} / ${state.human_player_count || 0} 人 ｜ 場外觀眾 ${state.final_spectator_ai_guess_count || 0} 人`;
+    }
   }
 
   if (state.phase === "ANALYSIS_REVEAL" && state.reveal) {
@@ -347,15 +387,26 @@ function render() {
 setInterval(() => {
   if (!state || !state.deadline_ts) {
     els.countdownBadge.classList.add("hidden");
-    return;
+  } else {
+    const sec = remainingSeconds(state.deadline_ts);
+    if (sec === null) {
+      els.countdownBadge.classList.add("hidden");
+    } else {
+      els.countdownBadge.textContent = `${sec}s`;
+      els.countdownBadge.classList.remove("hidden");
+    }
   }
-  const sec = remainingSeconds(state.deadline_ts);
-  if (sec === null) {
-    els.countdownBadge.classList.add("hidden");
-    return;
+
+  // 發言超過 5 秒尚未送出時，顯示類影片串流緩衝提示（對真人與 AI 一視同仁，不暴露身分）
+  if (
+    state &&
+    (state.phase === "SPEAKING" || state.phase === "TIE_BREAKING") &&
+    state.current_speaker_id &&
+    Date.now() - turnStartedAt > 5000
+  ) {
+    els.typingBanner.classList.remove("hidden");
+    els.typingText.innerHTML = `<span class="stream-spinner mr-2 align-middle"></span>${escapeHtml(findName(state.current_speaker_id))} 訊號同步／思考緩衝中`;
   }
-  els.countdownBadge.textContent = `${sec}s`;
-  els.countdownBadge.classList.remove("hidden");
 }, 500);
 
 const wsClient = new GameWSClient({

@@ -25,9 +25,19 @@ const els = {
   phaseBadge: document.getElementById("phaseBadge"),
   countdownBadge: document.getElementById("countdownBadge"),
   wordPairBanner: document.getElementById("wordPairBanner"),
+  warmupBtn: document.getElementById("warmupBtn"),
+  warmupSpinner: document.getElementById("warmupSpinner"),
+  warmupText: document.getElementById("warmupText"),
   copyJoinBtn: document.getElementById("copyJoinBtn"),
   openProjectorBtn: document.getElementById("openProjectorBtn"),
   toastBar: document.getElementById("toastBar"),
+  aiBufferingBar: document.getElementById("aiBufferingBar"),
+  aiBufferingText: document.getElementById("aiBufferingText"),
+  aiBufferingElapsed: document.getElementById("aiBufferingElapsed"),
+  phaseHintText: document.getElementById("phaseHintText"),
+  contextualActions: document.getElementById("contextualActions"),
+  lobbySetupDetails: document.getElementById("lobbySetupDetails"),
+  setupLockBadge: document.getElementById("setupLockBadge"),
   configForm: document.getElementById("configForm"),
   cfgTotalPlayers: document.getElementById("cfgTotalPlayers"),
   cfgAiCount: document.getElementById("cfgAiCount"),
@@ -53,6 +63,8 @@ const els = {
 };
 
 let state = null;
+let lastPhase = null;
+let aiBusyInfo = null;
 let joinUrl = "";
 let toastTimer = null;
 
@@ -72,8 +84,65 @@ function updateDeceptionText(val) {
   else if (pct > 70) tag = "積極說謊型";
   els.deceptionLabel.textContent = `${pct}% · ${tag}`;
 }
-
 els.cfgDeception.addEventListener("input", () => updateDeceptionText(els.cfgDeception.value));
+
+function renderWarmupBadge(warmup) {
+  if (!warmup) return;
+  if (warmup.status === "warming") {
+    els.warmupSpinner.classList.remove("hidden");
+    els.warmupText.textContent = `暖機中 (${warmup.model})...`;
+  } else if (warmup.status === "ready") {
+    els.warmupSpinner.classList.add("hidden");
+    els.warmupText.textContent = `Ollama 已就緒 (${warmup.elapsed_sec ?? 0}s)`;
+  } else if (warmup.status === "error") {
+    els.warmupSpinner.classList.add("hidden");
+    els.warmupText.textContent = `暖機失敗（點擊重試）`;
+  } else {
+    els.warmupSpinner.classList.add("hidden");
+    els.warmupText.textContent = `預熱 Ollama (${warmup.model || "qwen3.5:9b"})`;
+  }
+}
+
+async function pollHealth() {
+  try {
+    const resp = await fetch("/api/health");
+    if (!resp.ok) return;
+    const data = await resp.json();
+    renderWarmupBadge(data.warmup);
+    if (data.warmup?.status === "warming") {
+      setTimeout(pollHealth, 2500);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+els.warmupBtn.addEventListener("click", async () => {
+  const [prov, model] = (els.cfgPlayerModel.value || "ollama|qwen3.5:9b").split("|");
+  const targetModel = prov === "ollama" ? model : null;
+  renderWarmupBadge({ status: "warming", model: targetModel || "qwen3.5:9b" });
+  els.warmupBtn.disabled = true;
+  try {
+    const resp = await fetch("/api/llm/warmup", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: targetModel }),
+    });
+    const res = await resp.json();
+    renderWarmupBadge(res);
+    showToast(
+      res.status === "ready"
+        ? `模型 ${res.model} 預熱完成（耗時 ${res.elapsed_sec}s，已鎖定 VRAM）`
+        : `模型預熱失敗：${res.error || "請確認 Ollama 已啟動"}`,
+      res.status !== "ready"
+    );
+  } catch {
+    renderWarmupBadge({ status: "error", model: targetModel || "ollama" });
+    showToast("無法連線至暖機 API", true);
+  } finally {
+    els.warmupBtn.disabled = false;
+  }
+});
 
 async function loadMetaAndQr() {
   try {
@@ -100,9 +169,7 @@ async function loadMetaAndQr() {
           .map((m) => `<option value="${escapeHtml(m.value)}">${escapeHtml(m.label)}</option>`)
           .join("");
         const defVal = `${defProv}|${defModel}`;
-        if ([...sel.options].some((o) => o.value === defVal)) {
-          sel.value = defVal;
-        }
+        if ([...sel.options].some((o) => o.value === defVal)) sel.value = defVal;
       };
       fillModels(els.cfgPlayerModel, data.defaults.llm_provider, data.defaults.llm_model);
       fillModels(els.cfgAnalyzerModel, data.defaults.analyzer_provider, data.defaults.analyzer_model);
@@ -166,10 +233,107 @@ els.configForm.addEventListener("submit", (e) => {
 
 document.querySelectorAll(".host-action-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
-    const action = btn.dataset.action;
-    wsClient.send("HOST_ACTION", { action });
+    wsClient.send("HOST_ACTION", { action: btn.dataset.action });
   });
 });
+
+function renderContextualActions() {
+  if (!state) return;
+  const phase = state.phase;
+  const buttons = [];
+  let hint = "";
+
+  if (phase === "LOBBY") {
+    hint = "人齊且模型就緒後即可開始";
+    buttons.push({
+      action: "START",
+      label: "開始遊戲 / 發牌",
+      cls: "sm:col-span-2 py-3.5 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-black text-base",
+    });
+  } else if (phase === "ASSIGNING") {
+    hint = "發牌展示 3 秒後將自動進入發言";
+  } else if (phase === "SPEAKING" || phase === "TIE_BREAKING") {
+    const sp = state.players.find((p) => p.id === state.current_speaker_id);
+    hint = sp ? `目前發言者：${sp.nickname}（${sp.is_ai ? "AI" : "真人"}）` : "緩衝切換投票中...";
+    if (sp) {
+      buttons.push({
+        action: "SKIP_SPEAKER",
+        label: `跳過 ${sp.nickname} 發言`,
+        cls: "py-2.5 bg-slate-800 hover:bg-slate-700 text-amber-200 font-bold text-sm" + (sp.is_ai ? "" : " sm:col-span-2"),
+      });
+      if (sp.is_ai) {
+        buttons.push({
+          action: "RETRY_AI",
+          label: "重試 AI 發言",
+          cls: "py-2.5 bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/40 text-sky-200 font-bold text-sm",
+        });
+      }
+    }
+  } else if (phase === "VOTING") {
+    const voted = state.players.filter((p) => p.is_alive && p.has_voted).length;
+    const alive = state.players.filter((p) => p.is_alive).length;
+    hint = `投票進度：${voted} / ${alive}`;
+    buttons.push({
+      action: "FORCE_VOTE",
+      label: "立即強制結算投票",
+      cls: "sm:col-span-2 py-3 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-sm",
+    });
+  } else if (phase === "ROUND_RESULT") {
+    hint = "4 秒後自動推進，亦可手動立即繼續";
+    buttons.push({
+      action: "ADVANCE_PHASE",
+      label: "立即進入下一步",
+      cls: "sm:col-span-2 py-3 bg-sky-500 hover:bg-sky-400 text-slate-950 font-black text-sm",
+    });
+  } else if (phase === "GUESS_WORD") {
+    hint = "等待最後出局的臥底猜平民詞";
+    buttons.push({
+      action: "FAIL_GUESS_WORD",
+      label: "判定翻盤失敗並結算",
+      cls: "sm:col-span-2 py-3 bg-rose-500/25 hover:bg-rose-500/40 border border-rose-400/50 text-rose-200 font-black text-sm",
+    });
+  } else if (phase === "POST_GAME_GUESS_AI") {
+    hint = `玩家 ${state.final_player_ai_guess_count}/${state.human_player_count} · 觀眾 ${state.final_spectator_ai_guess_count} 人已投`;
+    buttons.push({
+      action: "REVEAL",
+      label: "結束全班投票並揭曉答案！",
+      cls: "sm:col-span-2 py-3.5 bg-gradient-to-r from-sky-500 to-fuchsia-500 hover:from-sky-400 hover:to-fuchsia-400 text-white font-black text-base",
+    });
+  } else if (phase === "ANALYSIS_REVEAL") {
+    hint = state.last_archive_id ? `已自動存檔：${state.last_archive_id}` : "本局已揭曉";
+    buttons.push({
+      action: "EXPORT",
+      label: "下載完整對局 JSON",
+      cls: "py-3 bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/50 text-emerald-200 font-black text-sm",
+    });
+    buttons.push({
+      action: "RESTART",
+      label: "再開一局（保留成員）",
+      cls: "py-3 bg-sky-500 hover:bg-sky-400 text-slate-950 font-black text-sm",
+    });
+  }
+
+  els.phaseHintText.textContent = hint;
+  els.contextualActions.innerHTML = buttons.length
+    ? buttons
+        .map(
+          (b) =>
+            `<button type="button" data-ctx-action="${escapeHtml(b.action)}" class="rounded-2xl px-4 transition ${b.cls}">${escapeHtml(b.label)}</button>`
+        )
+        .join("")
+    : `<div class="sm:col-span-2 text-center text-xs text-slate-500 py-2">系統自動推進中，無須操作</div>`;
+
+  els.contextualActions.querySelectorAll("[data-ctx-action]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const act = btn.dataset.ctxAction;
+      if (act === "EXPORT") {
+        window.open(`/api/rooms/${roomCode}/export?token=${encodeURIComponent(hostToken)}`, "_blank");
+      } else {
+        wsClient.send("HOST_ACTION", { action: act });
+      }
+    });
+  });
+}
 
 function badgeForLieLevel(level) {
   if (level === "HIGH") return "bg-rose-500/25 text-rose-300 border-rose-500/40";
@@ -179,30 +343,38 @@ function badgeForLieLevel(level) {
 
 function render() {
   if (!state) return;
+
+  // 離開 LOBBY 時自動收合設定區，回到 LOBBY 時重新展開
+  if (state.phase !== lastPhase) {
+    els.lobbySetupDetails.open = state.phase === "LOBBY";
+    lastPhase = state.phase;
+  }
+
   els.phaseBadge.textContent =
     state.round_num > 0
       ? `第 ${state.round_num} 輪 · ${PHASE_LABELS[state.phase] || state.phase}`
       : PHASE_LABELS[state.phase] || state.phase;
 
   if (state.word_pair) {
-    els.wordPairBanner.innerHTML = `平民詞：<strong class="text-sky-300">${escapeHtml(state.word_pair.civilian)}</strong> ｜ 臥底詞：<strong class="text-rose-300">${escapeHtml(state.word_pair.undercover)}</strong>`;
+    els.wordPairBanner.innerHTML = `第 ${state.game_number || 1} 局｜平民詞：<strong class="text-sky-300">${escapeHtml(state.word_pair.civilian)}</strong> ｜ 臥底詞：<strong class="text-rose-300">${escapeHtml(state.word_pair.undercover)}</strong>`;
   } else {
-    els.wordPairBanner.textContent = "準備大廳：等待真人加入並調整參數後點擊「開始遊戲」";
+    els.wordPairBanner.textContent = `第 ${state.game_number || 1} 局準備大廳：等待玩家加入後即可開始`;
   }
 
-  // 同步設定欄（僅在 LOBBY 階段可編輯）
   const isLobby = state.phase === "LOBBY";
+  els.setupLockBadge.textContent = isLobby ? "大廳可修改" : "對局中已鎖定（點擊可檢視 QR）";
   [...els.configForm.elements].forEach((el) => {
     el.disabled = !isLobby;
   });
 
-  // 上帝視角玩家表
+  renderContextualActions();
+
   const humanCount = state.players.filter((p) => !p.is_ai).length;
   const aiCount = state.players.filter((p) => p.is_ai).length;
   els.rosterSummary.textContent = `真人 ${humanCount} · AI ${aiCount} · 觀眾 ${state.spectator_count}`;
   els.guessProgressBadge.textContent =
     state.phase === "POST_GAME_GUESS_AI"
-      ? `全班猜 AI 已投：${state.final_ai_guess_count} 人`
+      ? `場上玩家 ${state.final_player_ai_guess_count}/${humanCount} · 觀眾 ${state.final_spectator_ai_guess_count} 已投`
       : `累計發言：${state.speeches.length} 句`;
 
   els.hostPlayersGrid.innerHTML = state.players
@@ -243,7 +415,6 @@ function render() {
     });
   });
 
-  // 即時發言 + AI 內心獨白 + 探測器分數
   if (!state.speeches.length) {
     els.liveFeed.innerHTML = `<div class="text-center text-xs text-slate-500 py-10">開局後此處將即時顯示所有發言、AI 內心思考與說謊探測器燈號</div>`;
   } else {
@@ -293,18 +464,29 @@ function render() {
 }
 
 setInterval(() => {
+  // 更新倒數計時器
   if (!state || !state.deadline_ts) {
     els.countdownBadge.classList.add("hidden");
-    return;
+  } else {
+    const sec = remainingSeconds(state.deadline_ts);
+    if (sec === null) {
+      els.countdownBadge.classList.add("hidden");
+    } else {
+      els.countdownBadge.textContent = `倒數 ${sec}s`;
+      els.countdownBadge.classList.remove("hidden");
+    }
   }
-  const sec = remainingSeconds(state.deadline_ts);
-  if (sec === null) {
-    els.countdownBadge.classList.add("hidden");
-    return;
+
+  // 更新 AI 推論緩衝計時條
+  if (aiBusyInfo && aiBusyInfo.status === "thinking") {
+    const elapsed = Math.max(0, (Date.now() / 1000) - (aiBusyInfo.started_at || Date.now() / 1000));
+    els.aiBufferingBar.classList.remove("hidden");
+    els.aiBufferingText.textContent = `AI「${aiBusyInfo.nickname}」正在推論生成中${elapsed > 12 ? "（耗時較長，可按重試或跳過）" : "..."}`;
+    els.aiBufferingElapsed.textContent = `${elapsed.toFixed(1)}s`;
+  } else {
+    els.aiBufferingBar.classList.add("hidden");
   }
-  els.countdownBadge.textContent = `倒數 ${sec}s`;
-  els.countdownBadge.classList.remove("hidden");
-}, 500);
+}, 250);
 
 const wsClient = new GameWSClient({
   roomCode,
@@ -323,7 +505,10 @@ const wsClient = new GameWSClient({
   onEvent(msg) {
     if (msg.type === "FULL_STATE_SYNC") {
       state = msg.payload;
+      aiBusyInfo = state.ai_busy_info || null;
       render();
+    } else if (msg.type === "AI_STATUS") {
+      aiBusyInfo = msg.payload?.status === "thinking" ? msg.payload : null;
     } else if (msg.type === "QR_UPDATED") {
       joinUrl = msg.payload.join_url;
       els.joinUrlText.textContent = joinUrl;
@@ -335,4 +520,5 @@ const wsClient = new GameWSClient({
 });
 
 loadMetaAndQr();
+pollHealth();
 wsClient.connect();

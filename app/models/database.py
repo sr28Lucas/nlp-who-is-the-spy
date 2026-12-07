@@ -117,6 +117,17 @@ CREATE TABLE IF NOT EXISTS ai_guesses (
     created_at TEXT NOT NULL,
     FOREIGN KEY (room_code) REFERENCES rooms(room_code) ON DELETE CASCADE
 );
+
+CREATE TABLE IF NOT EXISTS game_archives (
+    archive_id TEXT PRIMARY KEY,
+    room_code TEXT NOT NULL,
+    game_number INTEGER NOT NULL,
+    winner TEXT,
+    civilian_word TEXT,
+    undercover_word TEXT,
+    payload_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
 """
 
 
@@ -367,3 +378,61 @@ class Database:
                 "SELECT * FROM ai_guesses WHERE room_code = ? ORDER BY id ASC"
             ),
         }
+
+    async def save_game_archive(
+        self,
+        archive_id: str,
+        room_code: str,
+        game_number: int,
+        winner: str | None,
+        civilian_word: str | None,
+        undercover_word: str | None,
+        payload: dict[str, Any],
+    ) -> None:
+        await self.conn.execute(
+            """
+            INSERT INTO game_archives (
+                archive_id, room_code, game_number, winner,
+                civilian_word, undercover_word, payload_json, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(archive_id) DO UPDATE SET
+                winner = excluded.winner,
+                payload_json = excluded.payload_json
+            """,
+            (
+                archive_id,
+                room_code,
+                game_number,
+                winner,
+                civilian_word,
+                undercover_word,
+                json.dumps(payload, ensure_ascii=False),
+                utc_now_iso(),
+            ),
+        )
+        await self.conn.commit()
+
+    async def list_game_archives(self, limit: int = 50) -> list[dict[str, Any]]:
+        async with self.conn.execute(
+            """
+            SELECT archive_id, room_code, game_number, winner,
+                   civilian_word, undercover_word, created_at
+            FROM game_archives
+            ORDER BY created_at DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ) as cur:
+            rows = await cur.fetchall()
+            return [dict(r) for r in rows]
+
+    async def get_game_archive(self, archive_id: str) -> dict[str, Any] | None:
+        async with self.conn.execute(
+            "SELECT * FROM game_archives WHERE archive_id = ?", (archive_id,)
+        ) as cur:
+            row = await cur.fetchone()
+        if row is None:
+            return None
+        data = dict(row)
+        data["payload"] = json.loads(data.pop("payload_json"))
+        return data

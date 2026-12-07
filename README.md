@@ -32,11 +32,13 @@ cp .env.example .env
 uv run pytest
 ```
 
-### 4. 啟動伺服器（Phase 3 完成後可用）
+### 4. 啟動伺服器
 
 ```bash
-uv run uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+uv run uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
+
+> **Windows 瀏覽器注意**：雖然伺服器監聽 `0.0.0.0:8000` 以接受區網手機連線，但**本機瀏覽器請開啟 `http://127.0.0.1:8000`**（不可直接連 `0.0.0.0:8000`）。啟動時系統會自動背景預熱 Ollama 模型（`num_ctx=4096`、`keep_alive=30m`）。
 
 ## 現場 Demo 對外連線方案
 

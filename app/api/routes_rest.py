@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import json
+import secrets
 from typing import Any, Literal
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from app.ai.llm_provider import AVAILABLE_MODELS
+from app.ai.llm_provider import AVAILABLE_MODELS, OllamaProvider
 from app.api.deps import ContainerDep
-from app.core.game_engine import GameEngineError
+from app.core.game_engine import SHARED_NICKNAME_POOL, GameEngineError
+from app.core.room_manager import detect_lan_ip, generate_qr_base64
 from app.models.schemas import ClientType, GamePhase, RoomConfig
 
 router = APIRouter(prefix="/api", tags=["api"])
@@ -28,6 +32,82 @@ class JoinRoomRequest(BaseModel):
 
 class UpdatePublicUrlRequest(BaseModel):
     public_base_url: str = Field(min_length=1)
+
+
+class WarmupRequest(BaseModel):
+    model: str | None = None
+
+
+@router.get("/health")
+async def health_check(container: ContainerDep) -> dict[str, Any]:
+    """系統健康檢查與模型暖機狀態（亦可供自動化測試腳本呼叫）。"""
+    ollama_provider = OllamaProvider(
+        base_url=container.settings.ollama_base_url,
+        default_model=container.settings.ollama_model,
+        num_ctx=container.settings.ollama_num_ctx,
+        keep_alive=container.settings.ollama_keep_alive,
+    )
+    ollama_info = await ollama_provider.check_health()
+    port = container.settings.app_port
+    lan_ip = detect_lan_ip()
+    return {
+        "status": "ok",
+        "local_url": f"http://127.0.0.1:{port}",
+        "lan_url": f"http://{lan_ip}:{port}",
+        "active_rooms": len(container.room_manager.rooms),
+        "offline_mode": container.settings.offline_mode,
+        "effective_llm_provider": container.settings.effective_llm_provider,
+        "ollama": ollama_info,
+        "warmup": container.llm_router.warmup_status,
+    }
+
+
+@router.post("/llm/warmup")
+async def warmup_llm(
+    payload: WarmupRequest,
+    container: ContainerDep,
+) -> dict[str, Any]:
+    """主動預熱 Ollama 本地模型至 VRAM，避免開局首輪超時。"""
+    return await container.llm_router.warmup_ollama(model_override=payload.model)
+
+
+@router.get("/nicknames/random")
+async def get_random_nickname(
+    container: ContainerDep,
+    room: str = Query(default=""),
+) -> dict[str, Any]:
+    """從與 AI 相同風格的台灣大學生暱稱池中抽取預設暱稱（盡量避開房內已用暱稱）。"""
+    used: set[str] = set()
+    if room.strip():
+        engine = container.room_manager.get_room(room.strip())
+        if engine is not None:
+            used = {p.nickname for p in engine.players.values()} | {
+                s.nickname for s in engine.spectators.values()
+            }
+    candidates = [n for n in SHARED_NICKNAME_POOL if n not in used] or list(SHARED_NICKNAME_POOL)
+    chosen = secrets.choice(candidates)
+    return {"nickname": chosen, "pool_size": len(SHARED_NICKNAME_POOL)}
+
+
+@router.get("/history")
+async def list_game_history(
+    container: ContainerDep,
+    limit: int = Query(default=30, ge=1, le=200),
+) -> dict[str, Any]:
+    """列出已歸檔的歷史對局紀錄（供事後分析與報告匯出）。"""
+    archives = await container.db.list_game_archives(limit=limit)
+    return {"archives": archives}
+
+
+@router.get("/history/{archive_id}")
+async def get_game_history_detail(
+    archive_id: str,
+    container: ContainerDep,
+) -> dict[str, Any]:
+    archive = await container.db.get_game_archive(archive_id)
+    if archive is None:
+        raise HTTPException(status_code=404, detail="找不到此歷史對局紀錄")
+    return archive
 
 
 @router.get("/words")
@@ -61,11 +141,15 @@ async def create_room(
     request: Request,
     container: ContainerDep,
 ) -> dict[str, Any]:
-    # 若 .env 未指定 PUBLIC_BASE_URL 且前端沒填，但主持人是從隧道網域開啟，優先沿用該網域
+    # 若 .env 未指定 PUBLIC_BASE_URL 且前端沒填，但主持人是從外部網域開啟，優先沿用該網域（排除 0.0.0.0）
     inferred_base = payload.public_base_url
     if not inferred_base and not container.settings.public_base_url.strip():
         req_base = str(request.base_url).rstrip("/")
-        if "localhost" not in req_base and "127.0.0.1" not in req_base:
+        if (
+            "localhost" not in req_base
+            and "127.0.0.1" not in req_base
+            and "0.0.0.0" not in req_base
+        ):
             inferred_base = req_base
 
     engine, join_url, qr_base64 = await container.room_manager.create_room(
@@ -183,13 +267,37 @@ async def get_room_qr(
     if engine is None:
         raise HTTPException(status_code=404, detail="找不到此房間")
     join_url = container.room_manager.build_join_url(engine.room_code)
-    from app.core.room_manager import generate_qr_base64
-
     return {
         "room_code": engine.room_code,
         "join_url": join_url,
         "qr_base64": generate_qr_base64(join_url),
     }
+
+
+@router.get("/rooms/{room_code}/export")
+async def export_room_data(
+    room_code: str,
+    container: ContainerDep,
+    x_host_token: str | None = Header(default=None),
+    token: str | None = Query(default=None),
+) -> Response:
+    """一鍵下載本局完整 JSON 原始資料（含發言、投票、AI 思考鏈、雙模式探測分、圖靈統計）。"""
+    engine = container.room_manager.get_room(room_code)
+    if engine is None:
+        raise HTTPException(status_code=404, detail="找不到此房間")
+    auth_token = x_host_token or token or ""
+    is_host = container.room_manager.verify_token(room_code, ClientType.HOST, auth_token) == "host"
+    if engine.phase != GamePhase.ANALYSIS_REVEAL and not is_host:
+        raise HTTPException(status_code=403, detail="需要主持人權限或待賽後揭曉後方可匯出")
+
+    payload = engine.build_reveal_payload()
+    filename = f"{payload.get('archive_id') or engine.room_code}.json"
+    content = json.dumps(payload, ensure_ascii=False, indent=2)
+    return Response(
+        content=content,
+        media_type="application/json; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.get("/rooms/{room_code}/analysis")

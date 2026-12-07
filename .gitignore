@@ -28,6 +28,7 @@ data/*.db-wal
 data/*.db-shm
 data/batch_results*.csv
 data/batch_results*.json
+data/exports/*.json
 
 # IDE & OS files
 .vscode/

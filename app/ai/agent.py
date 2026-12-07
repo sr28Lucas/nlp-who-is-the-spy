@@ -352,46 +352,60 @@ class AIPlayerAgent:
 
         async def _on_ai_speech(eng: GameEngine, player: PlayerInternal) -> None:
             started_at = time.monotonic()
-            if not eng.headless:
-                # 模擬先閱讀前面發言 1.5 秒，再顯示「正在輸入中...」
-                await asyncio.sleep(1.5)
+            await eng.set_ai_busy(
+                {
+                    "status": "thinking",
+                    "player_id": player.id,
+                    "nickname": player.nickname,
+                    "stage": "speaking",
+                    "started_at": time.time(),
+                }
+            )
+            try:
+                if not eng.headless:
+                    # 模擬短暫閱讀前面發言後，立即顯示輸入中狀態並開始背景推論
+                    await asyncio.sleep(0.8)
+                    if eng.current_speaker_id != player.id:
+                        return
+                    if eng.ws_manager:
+                        await eng.ws_manager.broadcast(
+                            eng.room_code,
+                            WSEvent(
+                                type="PLAYER_TYPING",
+                                payload={"player_id": player.id, "nickname": player.nickname},
+                            ),
+                        )
+
+                decision, final_speech = await self.decide_speech(eng, player)
+
+                if not eng.headless:
+                    target_delay = self.compute_typing_delay(final_speech)
+                    elapsed = time.monotonic() - started_at
+                    if target_delay > elapsed:
+                        await asyncio.sleep(target_delay - elapsed)
+
+                # 防止等待期間已被主持人強制跳過或超時推進
+                if eng.phase not in (GamePhase.SPEAKING, GamePhase.TIE_BREAKING):
+                    return
                 if eng.current_speaker_id != player.id:
                     return
-                if eng.ws_manager:
-                    await eng.ws_manager.broadcast(
-                        eng.room_code,
-                        WSEvent(
-                            type="PLAYER_TYPING",
-                            payload={"player_id": player.id, "nickname": player.nickname},
-                        ),
-                    )
 
-            decision, final_speech = await self.decide_speech(eng, player)
-
-            if not eng.headless:
-                target_delay = self.compute_typing_delay(final_speech)
-                elapsed = time.monotonic() - started_at
-                if target_delay > elapsed:
-                    await asyncio.sleep(target_delay - elapsed)
-
-            # 防止等待期間已被主持人強制跳過或階段已切換
-            if eng.phase not in (GamePhase.SPEAKING, GamePhase.TIE_BREAKING):
+                trace = AITraceRecord(
+                    round_num=eng.round_num,
+                    player_id=player.id,
+                    speech_id=None,
+                    decision=decision,
+                    final_speech=final_speech,
+                )
+                await eng.record_ai_trace(trace)
+                await eng.submit_speech(player.id, final_speech)
+                if eng.speeches and eng.speeches[-1].player_id == player.id:
+                    trace.speech_id = eng.speeches[-1].id
+            except asyncio.CancelledError:
                 return
-            if eng.current_speaker_id != player.id:
-                return
-
-            trace = AITraceRecord(
-                round_num=eng.round_num,
-                player_id=player.id,
-                speech_id=None,
-                decision=decision,
-                final_speech=final_speech,
-            )
-            await eng.record_ai_trace(trace)
-            await eng.submit_speech(player.id, final_speech)
-            # 回填 speech_id 以便對應資料庫紀錄
-            if eng.speeches and eng.speeches[-1].player_id == player.id:
-                trace.speech_id = eng.speeches[-1].id
+            finally:
+                if eng.ai_busy_info and eng.ai_busy_info.get("player_id") == player.id:
+                    await eng.set_ai_busy(None)
 
         async def _on_ai_vote(eng: GameEngine, player: PlayerInternal) -> None:
             if not eng.headless:

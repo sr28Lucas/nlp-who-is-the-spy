@@ -52,12 +52,21 @@
       </div>
 
       <div>
-        <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">你的暱稱</label>
+        <div class="flex items-center justify-between mb-1.5">
+          <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider">你的暱稱（已預設同風格，可自行修改）</label>
+          <button
+            id="rerollNicknameBtn"
+            type="button"
+            class="text-xs font-bold text-sky-300 hover:text-sky-200 px-2 py-0.5 rounded-lg bg-sky-500/15 border border-sky-400/30"
+          >
+            換一個
+          </button>
+        </div>
         <input
           id="nicknameInput"
           type="text"
           maxlength="16"
-          placeholder="輸入你在場上的稱呼"
+          placeholder="載入預設暱稱中..."
           required
           class="w-full px-4 py-3 rounded-2xl bg-slate-950 border border-slate-700 focus:border-sky-400 focus:outline-none text-white placeholder:text-slate-600"
         />
@@ -109,6 +118,7 @@
   const roomCodeInput = document.getElementById("roomCodeInput");
   const roomStatusHint = document.getElementById("roomStatusHint");
   const nicknameInput = document.getElementById("nicknameInput");
+  const rerollNicknameBtn = document.getElementById("rerollNicknameBtn");
   const errorBox = document.getElementById("errorBox");
   const joinForm = document.getElementById("joinForm");
   const submitJoinBtn = document.getElementById("submitJoinBtn");
@@ -116,6 +126,22 @@
   const roleBtns = document.querySelectorAll(".role-btn");
 
   let selectedRole = "player";
+
+  async function fetchRandomNickname() {
+    try {
+      const code = roomCodeInput.value.trim().toUpperCase();
+      const qs = code.length === 4 ? `?room=${encodeURIComponent(code)}` : "";
+      const resp = await fetch(`/api/nicknames/random${qs}`);
+      if (!resp.ok) return;
+      const data = await resp.json();
+      if (data.nickname) nicknameInput.value = data.nickname;
+    } catch {
+      // ignore
+    }
+  }
+
+  rerollNicknameBtn.addEventListener("click", fetchRandomNickname);
+  fetchRandomNickname();
 
   function setRole(role) {
     selectedRole = role;

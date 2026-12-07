@@ -17,14 +17,22 @@ def _make_test_client(tmp_path: Path) -> TestClient:
         database_path=str(tmp_path / "api_test.db"),
         offline_mode=True,
     )
-    app = create_app(settings=settings)
+    app = create_app(settings=settings, enable_auto_warmup=False)
     return TestClient(app)
 
 
 def test_rest_api_pages_and_auth_isolation(tmp_path: Path) -> None:
     with _make_test_client(tmp_path) as client:
-        # 1. 首頁與詞庫／模型 API
+        # 1. 首頁、健康檢查、同風格隨機暱稱與詞庫／模型 API
         assert client.get("/").status_code == 200
+        health_resp = client.get("/api/health")
+        assert health_resp.status_code == 200
+        assert "127.0.0.1" in health_resp.json()["local_url"]
+
+        nick_resp = client.get("/api/nicknames/random")
+        assert nick_resp.status_code == 200
+        assert len(nick_resp.json()["nickname"]) >= 2
+
         words_resp = client.get("/api/words")
         assert words_resp.status_code == 200
         words_data = words_resp.json()
@@ -139,3 +147,12 @@ def test_rest_api_pages_and_auth_isolation(tmp_path: Path) -> None:
                     got_qr = True
                     break
             assert got_qr is True
+
+        # 8. 匯出完整對局資料 API 驗證
+        export_resp = client.get(
+            f"/api/rooms/{code}/export",
+            headers={"X-Host-Token": host_token},
+        )
+        assert export_resp.status_code == 200
+        assert export_resp.json()["room_code"] == code
+        assert client.get("/api/history").status_code == 200

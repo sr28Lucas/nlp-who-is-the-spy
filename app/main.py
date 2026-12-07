@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -14,19 +16,41 @@ from app.api.routes_pages import router as pages_router
 from app.api.routes_rest import router as rest_router
 from app.api.routes_ws import router as ws_router
 from app.config import Settings
+from app.core.room_manager import detect_lan_ip
 
+logger = logging.getLogger(__name__)
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, *, enable_auto_warmup: bool = True) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         container = build_container(settings)
         await container.db.connect()
         app.state.container = container
+
+        port = container.settings.app_port
+        lan_ip = detect_lan_ip()
+        print("\n" + "=" * 60)
+        print("誰是臥底 × AI 伺服器已啟動！")
+        print(f"  本機瀏覽器請開啟：http://127.0.0.1:{port}")
+        print(f"  同區網手機請開啟：http://{lan_ip}:{port}")
+        print("  （注意：Windows 瀏覽器不可直接連 0.0.0.0，請改用 127.0.0.1）")
+        print("=" * 60 + "\n", flush=True)
+
+        warmup_task: asyncio.Task | None = None
+        if (
+            enable_auto_warmup
+            and container.settings.ollama_auto_warmup
+            and container.settings.effective_llm_provider == "ollama"
+        ):
+            warmup_task = asyncio.create_task(container.llm_router.warmup_ollama())
+
         try:
             yield
         finally:
+            if warmup_task is not None and not warmup_task.done():
+                warmup_task.cancel()
             for code in list(container.room_manager.rooms.keys()):
                 container.room_manager.close_room(code)
             await container.db.close()

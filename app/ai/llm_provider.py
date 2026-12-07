@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from abc import ABC, abstractmethod
-from typing import Literal, TypeVar
+from typing import Any, Literal, TypeVar
 
 import httpx
 from google import genai
@@ -152,21 +153,66 @@ class OllamaProvider(BaseLLMProvider):
         self,
         base_url: str = "http://localhost:11434",
         default_model: str = "qwen3.5:9b",
-        timeout_sec: float = 90.0,
+        timeout_sec: float = 120.0,
+        num_ctx: int = 4096,
+        keep_alive: str = "30m",
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.default_model = default_model
         self.timeout_sec = timeout_sec
+        self.num_ctx = num_ctx
+        self.keep_alive = keep_alive
 
-    async def _post_chat(self, payload: dict) -> str:
+    async def _post_chat(self, payload: dict[str, Any]) -> str:
         url = f"{self.base_url}/api/chat"
         async with httpx.AsyncClient(timeout=self.timeout_sec) as client:
             resp = await client.post(url, json=payload)
             resp.raise_for_status()
             data = resp.json()
         message = data.get("message") or {}
-        content = str(message.get("content") or "")
-        return content
+        return str(message.get("content") or "")
+
+    async def warmup(self, model_override: str | None = None) -> dict[str, Any]:
+        """預熱模型載入 VRAM 並鎖定 keep_alive 與 num_ctx，避免首輪發言冷啟動超時。"""
+        model = model_override or self.default_model
+        started = time.monotonic()
+        payload = {
+            "model": model,
+            "stream": False,
+            "think": False,
+            "keep_alive": self.keep_alive,
+            "options": {"num_ctx": self.num_ctx, "num_predict": 1, "temperature": 0.0},
+            "messages": [{"role": "user", "content": "hi"}],
+        }
+        try:
+            await self._post_chat(payload)
+            elapsed = round(time.monotonic() - started, 2)
+            return {
+                "ok": True,
+                "provider": "ollama",
+                "model": model,
+                "num_ctx": self.num_ctx,
+                "keep_alive": self.keep_alive,
+                "elapsed_sec": elapsed,
+            }
+        except Exception as exc:  # noqa: BLE001
+            return {
+                "ok": False,
+                "provider": "ollama",
+                "model": model,
+                "error": str(exc),
+                "elapsed_sec": round(time.monotonic() - started, 2),
+            }
+
+    async def check_health(self) -> dict[str, Any]:
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                resp = await client.get(f"{self.base_url}/api/tags")
+                resp.raise_for_status()
+                models = [m.get("name", "") for m in resp.json().get("models", [])]
+            return {"reachable": True, "models": models}
+        except Exception as exc:  # noqa: BLE001
+            return {"reachable": False, "models": [], "error": str(exc)}
 
     async def generate_structured(
         self,
@@ -183,8 +229,9 @@ class OllamaProvider(BaseLLMProvider):
             "stream": False,
             # 關閉 Qwen3/3.5 隱藏思考塊，直接把推理寫進 JSON 的 thinking_summary，加速 3~5 倍
             "think": False,
+            "keep_alive": self.keep_alive,
             "format": schema.model_json_schema(),
-            "options": {"temperature": temperature},
+            "options": {"temperature": temperature, "num_ctx": self.num_ctx},
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
@@ -210,7 +257,8 @@ class OllamaProvider(BaseLLMProvider):
             "model": model,
             "stream": False,
             "think": False,
-            "options": {"temperature": temperature},
+            "keep_alive": self.keep_alive,
+            "options": {"temperature": temperature, "num_ctx": self.num_ctx},
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
@@ -229,6 +277,13 @@ class LLMRouter:
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
         self._cache: dict[tuple[str, str], BaseLLMProvider] = {}
+        self.warmup_status: dict[str, Any] = {
+            "status": "idle",
+            "model": self.settings.ollama_model,
+            "num_ctx": self.settings.ollama_num_ctx,
+            "elapsed_sec": None,
+            "error": None,
+        }
 
     def get_provider(
         self,
@@ -272,5 +327,29 @@ class LLMRouter:
                 self._cache[key] = OllamaProvider(
                     base_url=self.settings.ollama_base_url,
                     default_model=model_name,
+                    num_ctx=self.settings.ollama_num_ctx,
+                    keep_alive=self.settings.ollama_keep_alive,
                 )
         return self._cache[key], model_name
+
+    async def warmup_ollama(self, model_override: str | None = None) -> dict[str, Any]:
+        provider, model_name = self.get_provider(
+            "player", provider_override="ollama", model_override=model_override
+        )
+        assert isinstance(provider, OllamaProvider)
+        self.warmup_status = {
+            "status": "warming",
+            "model": model_name,
+            "num_ctx": provider.num_ctx,
+            "elapsed_sec": None,
+            "error": None,
+        }
+        res = await provider.warmup(model_name)
+        self.warmup_status = {
+            "status": "ready" if res["ok"] else "error",
+            "model": model_name,
+            "num_ctx": provider.num_ctx,
+            "elapsed_sec": res.get("elapsed_sec"),
+            "error": res.get("error"),
+        }
+        return self.warmup_status

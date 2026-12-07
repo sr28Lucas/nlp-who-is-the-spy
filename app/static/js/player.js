@@ -63,6 +63,8 @@ let wordBlurred = false;
 let selectedAiIds = new Set();
 let toastTimer = null;
 let typingClearTimer = null;
+let turnStartedAt = Date.now();
+let lastSpeakerId = null;
 
 function showToast(msg, isError = true) {
   els.toastBar.textContent = msg;
@@ -109,6 +111,12 @@ function render() {
 
   const phaseText = PHASE_LABELS[state.phase] || state.phase;
   els.roundBadge.textContent = state.round_num > 0 ? `第 ${state.round_num} 輪 · ${phaseText}` : phaseText;
+
+  if (state.current_speaker_id !== lastSpeakerId) {
+    lastSpeakerId = state.current_speaker_id;
+    turnStartedAt = Date.now();
+    els.typingBanner.classList.add("hidden");
+  }
 
   // 切換主視圖
   els.lobbyView.classList.toggle("hidden", state.phase !== "LOBBY");
@@ -371,21 +379,32 @@ els.submitAiGuessBtn.addEventListener("click", () => {
   });
 });
 
-// 每秒更新倒數計時器
+// 每秒更新倒數計時器與串流緩衝提示（不暴露誰是 AI）
 setInterval(() => {
   if (!state || !state.deadline_ts) {
     els.countdownBadge.classList.add("hidden");
-    return;
+  } else {
+    const sec = remainingSeconds(state.deadline_ts);
+    if (sec === null) {
+      els.countdownBadge.classList.add("hidden");
+    } else {
+      els.countdownBadge.textContent = `${sec}s`;
+      els.countdownBadge.classList.remove("hidden");
+      if (state.phase === "GUESS_WORD") {
+        els.guessWordTimer.textContent = `${sec}s`;
+      }
+    }
   }
-  const sec = remainingSeconds(state.deadline_ts);
-  if (sec === null) {
-    els.countdownBadge.classList.add("hidden");
-    return;
-  }
-  els.countdownBadge.textContent = `${sec}s`;
-  els.countdownBadge.classList.remove("hidden");
-  if (state.phase === "GUESS_WORD") {
-    els.guessWordTimer.textContent = `${sec}s`;
+
+  if (
+    state &&
+    (state.phase === "SPEAKING" || state.phase === "TIE_BREAKING") &&
+    state.current_speaker_id &&
+    state.current_speaker_id !== session.player_id &&
+    Date.now() - turnStartedAt > 5000
+  ) {
+    els.typingBanner.classList.remove("hidden");
+    els.typingText.innerHTML = `<span class="stream-spinner mr-1.5 align-middle"></span>${escapeHtml(findPlayerName(state.current_speaker_id))} 思考緩衝中`;
   }
 }, 500);
 
