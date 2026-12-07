@@ -34,6 +34,9 @@ const els = {
 let state = null;
 let selectedIds = new Set();
 let toastTimer = null;
+let lockedRoundNum = null;
+let editingLockedRound = false;
+let submittedFinalLocally = false;
 
 function showToast(msg, isError = false) {
   els.toastBar.textContent = msg;
@@ -107,14 +110,46 @@ function render() {
     els.mainScroll.scrollTop = els.mainScroll.scrollHeight;
   }
 
-  // 互動猜 AI 面板
+  // 互動猜 AI 面板（送出後自動收合選項介面，避免擋住畫面或重複誤觸）
   const canLiveGuess = ["SPEAKING", "VOTING", "TIE_BREAKING", "ROUND_RESULT"].includes(state.phase);
   const isFinalVote = state.phase === "POST_GAME_GUESS_AI";
   els.guessPanel.classList.toggle("hidden", !canLiveGuess && !isFinalVote);
 
   if (canLiveGuess || isFinalVote) {
     const aiNeed = Math.max(1, state.ai_count || 1);
-    const alreadyFinal = Boolean(state.me?.has_submitted_ai_guess);
+    const alreadyFinal = Boolean(state.me?.has_submitted_ai_guess) || submittedFinalLocally;
+    const pickedNames = Array.from(selectedIds)
+      .map((pid) => state.players.find((p) => p.id === pid)?.nickname || pid)
+      .join("、");
+
+    // 1) 最終投票已完成：隱藏選單按鈕，只顯示簡潔確認條
+    if (isFinalVote && alreadyFinal) {
+      els.guessTitle.textContent = "已完成全班最終投票！";
+      els.guessCountLabel.textContent = pickedNames ? `已投：${pickedNames}` : "已送出";
+      els.guessButtonsGrid.classList.add("hidden");
+      els.submitGuessBtn.classList.add("hidden");
+      return;
+    }
+
+    // 2) 對局中本輪已鎖定直覺標記且非編輯狀態：收合選單並附「修改」按鈕
+    if (canLiveGuess && lockedRoundNum === state.round_num && !editingLockedRound) {
+      els.guessTitle.textContent = `第 ${state.round_num} 輪已標記：${pickedNames || "（無）"}`;
+      els.guessCountLabel.innerHTML = `<button type="button" id="editRoundGuessBtn" class="px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-300 font-bold">修改</button>`;
+      els.guessButtonsGrid.classList.add("hidden");
+      els.submitGuessBtn.classList.add("hidden");
+      const editBtn = document.getElementById("editRoundGuessBtn");
+      if (editBtn) {
+        editBtn.onclick = () => {
+          editingLockedRound = true;
+          render();
+        };
+      }
+      return;
+    }
+
+    // 3) 展開選擇介面
+    els.guessButtonsGrid.classList.remove("hidden");
+    els.submitGuessBtn.classList.remove("hidden");
     els.guessTitle.textContent = isFinalVote
       ? "全班最終投票：哪幾位是 AI？"
       : `第 ${state.round_num} 輪直覺標記：目前懷疑誰是 AI？`;
@@ -124,7 +159,7 @@ function render() {
       .map((p) => {
         const picked = selectedIds.has(p.id);
         return `
-          <button type="button" data-pid="${escapeHtml(p.id)}" ${isFinalVote && alreadyFinal ? "disabled" : ""} class="spec-pick-btn py-2 px-2 rounded-xl border text-xs font-bold truncate transition ${picked ? "border-fuchsia-400 bg-fuchsia-500/25 text-white" : "border-slate-800 bg-slate-950 text-slate-300"}">
+          <button type="button" data-pid="${escapeHtml(p.id)}" class="spec-pick-btn py-2 px-2 rounded-xl border text-xs font-bold truncate transition ${picked ? "border-fuchsia-400 bg-fuchsia-500/25 text-white" : "border-slate-800 bg-slate-950 text-slate-300"}">
             ${escapeHtml(p.nickname)}
           </button>`;
       })
@@ -139,12 +174,8 @@ function render() {
       });
     });
 
-    els.submitGuessBtn.disabled = (isFinalVote && alreadyFinal) || selectedIds.size === 0;
-    els.submitGuessBtn.textContent = isFinalVote
-      ? alreadyFinal
-        ? "已完成最終投票，等待大螢幕揭曉..."
-        : "送出全班最終投票"
-      : "記錄本輪直覺猜測";
+    els.submitGuessBtn.disabled = selectedIds.size === 0;
+    els.submitGuessBtn.textContent = isFinalVote ? "送出全班最終投票" : "記錄本輪直覺猜測";
   }
 }
 
@@ -156,7 +187,14 @@ els.submitGuessBtn.addEventListener("click", () => {
     round_num: state.round_num,
     is_final: isFinal,
   });
+  if (isFinal) {
+    submittedFinalLocally = true;
+  } else {
+    lockedRoundNum = state.round_num;
+    editingLockedRound = false;
+  }
   showToast(isFinal ? "已送出最終投票！" : `已記錄第 ${state.round_num} 輪直覺猜測`);
+  render();
 });
 
 const wsClient = new GameWSClient({
@@ -175,8 +213,16 @@ const wsClient = new GameWSClient({
   },
   onEvent(msg) {
     if (msg.type === "FULL_STATE_SYNC") {
+      const prevRound = state?.round_num;
       state = msg.payload;
-      if (state.phase === "LOBBY") selectedIds.clear();
+      if (state.phase === "LOBBY") {
+        selectedIds.clear();
+        lockedRoundNum = null;
+        editingLockedRound = false;
+        submittedFinalLocally = false;
+      } else if (prevRound !== state.round_num) {
+        editingLockedRound = false;
+      }
       render();
     } else if (msg.type === "PLAYER_TYPING") {
       els.typingText.textContent = `${msg.payload.nickname} 正在輸入中`;

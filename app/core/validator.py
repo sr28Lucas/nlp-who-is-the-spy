@@ -134,8 +134,21 @@ def to_traditional_chinese(text: str) -> str:
     return converted
 
 _STRIP_PATTERN = re.compile(
-    r"[\s\u3000`~!@#$%^&*()\-_=+\[\]{}\\|;:'\",.<>/?，。！？、；：「」『』（）【】《》—…～·]+"
+    r"[\s\u200b\u200c\u200d\ufeff\u3000`~!@#$%^&*()\-_=+\[\]{}\\|;:'\",.<>/?，。！？、；：「」『』（）【】《》—…～·]+"
 )
+_PLAYER_ID_RE = re.compile(r"\b[pP]_(\d+)\b")
+
+
+def replace_player_ids_with_nicknames(text: str, id_to_name: dict[str, str]) -> str:
+    """將模型偶發輸出的內部編號（如 p_4、P_2）替換回真實玩家暱稱。"""
+    if not text or not id_to_name:
+        return text
+
+    def _sub(match: re.Match[str]) -> str:
+        key = f"p_{match.group(1)}"
+        return id_to_name.get(key, match.group(0))
+
+    return _PLAYER_ID_RE.sub(_sub, text)
 
 
 def normalize_text(text: str) -> str:
@@ -147,9 +160,11 @@ def normalize_text(text: str) -> str:
 def validate_human_speech(
     speech: str,
     own_word: str,
+    *,
+    existing_speeches: list[str] | None = None,
     max_length: int = 80,
 ) -> tuple[bool, str | None]:
-    """檢查真人發言是否合規。
+    """檢查真人發言是否合規（空字串、超長、含自己詞彙、重複先前發言）。
 
     為避免側信道洩漏對方詞彙，僅檢查是否包含玩家自己持有的詞彙 (own_word)。
     """
@@ -163,10 +178,15 @@ def validate_human_speech(
     norm_word = normalize_text(own_word)
 
     if not norm_speech:
-        return False, "發言不可只包含標點符號。"
+        return False, "發言不可只包含空白或標點符號。"
 
     if norm_word and norm_word in norm_speech:
         return False, "發言不可直接包含你的詞彙！"
+
+    if existing_speeches:
+        prev_norms = {normalize_text(s) for s in existing_speeches if normalize_text(s)}
+        if norm_speech in prev_norms:
+            return False, "這句描述已經講過了，請換個新角度！"
 
     return True, None
 

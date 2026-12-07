@@ -86,10 +86,14 @@ async def _setup_4_player_game(
 
 
 async def _speak_all_in_current_phase(engine: GameEngine, prefix: str = "好喝的飲品") -> None:
+    step = 0
     while engine.phase in (GamePhase.SPEAKING, GamePhase.TIE_BREAKING):
         speaker_id = engine.current_speaker_id
         assert speaker_id is not None
-        ok, err = await engine.submit_speech(speaker_id, f"{prefix}_{speaker_id}")
+        step += 1
+        ok, err = await engine.submit_speech(
+            speaker_id, f"{prefix}_r{engine.round_num}_{step}_{speaker_id}"
+        )
         assert ok, f"發言不應失敗：{err}"
 
 
@@ -623,8 +627,13 @@ async def test_real_timer_timeout_and_second_tie_never_hang(tmp_path: Path) -> N
         assert engine.speeches[-1].is_timeout is True
 
         # 其餘人快速發言完畢，等 reading_buffer 自動進 VOTING
+        sp_seq = 0
         while engine.phase == GamePhase.SPEAKING and engine.current_speaker_id is not None:
-            await engine.submit_speech(engine.current_speaker_id, "喝起來順口")
+            sp_seq += 1
+            ok, err = await engine.submit_speech(
+                engine.current_speaker_id, f"喝起來順口_{sp_seq}"
+            )
+            assert ok, err
         await asyncio.sleep(0.15)
         assert engine.phase == GamePhase.VOTING
 
@@ -637,7 +646,11 @@ async def test_real_timer_timeout_and_second_tie_never_hang(tmp_path: Path) -> N
         assert engine.phase == GamePhase.TIE_BREAKING
 
         while engine.phase == GamePhase.TIE_BREAKING and engine.current_speaker_id is not None:
-            await engine.submit_speech(engine.current_speaker_id, "PK補充說明")
+            sp_seq += 1
+            ok, err = await engine.submit_speech(
+                engine.current_speaker_id, f"PK補充說明_{sp_seq}"
+            )
+            assert ok, err
         await asyncio.sleep(0.15)
         assert engine.phase == GamePhase.VOTING
         assert engine.is_tie_break_vote is True

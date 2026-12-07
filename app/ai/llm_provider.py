@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import time
@@ -24,12 +25,12 @@ AVAILABLE_MODELS: dict[str, list[dict[str, str]]] = {
         {"id": "qwen2.5:7b", "label": "Ollama · Qwen 2.5 7B"},
     ],
     "gemini": [
-        {"id": "gemini-3.5-flash-lite", "label": "Gemini 3.5 Flash-Lite（免費額度首選／高速）"},
-        {"id": "gemini-3.1-flash-lite", "label": "Gemini 3.1 Flash-Lite（超輕量／高頻免費）"},
-        {"id": "gemma-4-26b-a4b-it", "label": "Gemma 4 26B MoE（全免費雲端開放模型／快）"},
-        {"id": "gemma-4-31b-it", "label": "Gemma 4 31B（全免費雲端開放模型／強）"},
-        {"id": "gemini-3.8-flash", "label": "Gemini 3.8 Flash（雲端中階）"},
-        {"id": "gemini-4-hydrogen", "label": "Gemini 4 Hydrogen（免費額度較緊）"},
+        {"id": "gemini-3.5-flash-lite", "label": "Gemini 3.5 Flash-Lite（免費首選 · 實測 ~1.7s）"},
+        {"id": "gemini-3.1-flash-lite", "label": "Gemini 3.1 Flash-Lite（探測首選 · 實測 ~2.1s）"},
+        {"id": "gemini-3.6-flash", "label": "Gemini 3.6 Flash（進階推理 · 實測 ~1.7s）"},
+        {"id": "gemma-4-26b-a4b-it", "label": "Gemma 4 26B MoE（全免費 · 較慢偶有排隊）"},
+        {"id": "gemini-3.8-flash", "label": "Gemini 3.8 Flash（尖峰易 503，自動降級）"},
+        {"id": "gemini-4-hydrogen", "label": "Gemini 4 Hydrogen（尖峰易 503，自動降級）"},
     ],
 }
 
@@ -96,6 +97,35 @@ class GeminiProvider(BaseLLMProvider):
         self.default_model = default_model
         self.client = genai.Client(api_key=api_key)
 
+    async def _call_interactions(
+        self,
+        *,
+        model: str,
+        system_prompt: str,
+        user_prompt: str,
+        json_schema: dict[str, Any] | None,
+        temperature: float,
+    ) -> str:
+        kwargs: dict[str, Any] = {
+            "model": model,
+            "system_instruction": system_prompt,
+            "input": user_prompt,
+            "generation_config": {"temperature": temperature},
+            "store": False,
+            "timeout": 18.0,
+        }
+        if json_schema is not None:
+            kwargs["response_format"] = {
+                "type": "text",
+                "mime_type": "application/json",
+                "schema": json_schema,
+            }
+        interaction = await asyncio.wait_for(
+            self.client.aio.interactions.create(**kwargs),
+            timeout=18.0,
+        )
+        return interaction.output_text or ""
+
     async def generate_structured(
         self,
         system_prompt: str,
@@ -108,42 +138,30 @@ class GeminiProvider(BaseLLMProvider):
         model = model_override or self.default_model
         json_schema = schema.model_json_schema()
         try:
-            interaction = await self.client.aio.interactions.create(
+            raw_text = await self._call_interactions(
                 model=model,
-                system_instruction=system_prompt,
-                input=user_prompt,
-                generation_config={"temperature": temperature},
-                response_format={
-                    "type": "text",
-                    "mime_type": "application/json",
-                    "schema": json_schema,
-                },
-                store=False,
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                json_schema=json_schema,
+                temperature=temperature,
             )
-            raw_text = interaction.output_text or ""
-            json_str = extract_json_payload(raw_text)
-            return schema.model_validate_json(json_str)
+            return schema.model_validate_json(extract_json_payload(raw_text))
         except Exception as first_exc:
-            # 部分開放模型（如 Gemma 4）可能對嚴格 response_format 或 system_instruction 有限制，自動降級為 Prompt 約束 JSON
-            if model.startswith("gemma-"):
+            # 遇 503/429 或慢速模型（如 Gemma 4 / Hydrogen）超時時，自動降級為最穩定的 gemini-3.5-flash-lite 救場
+            fallback_model = "gemini-3.5-flash-lite"
+            if model != fallback_model:
                 try:
-                    fallback_input = (
-                        f"{system_prompt}\n\n{user_prompt}\n\n"
-                        "請只回傳合法的純 JSON 物件（不要任何多餘說明），嚴格符合以下 Schema：\n"
-                        f"{json.dumps(json_schema, ensure_ascii=False)}"
+                    raw_text = await self._call_interactions(
+                        model=fallback_model,
+                        system_prompt=system_prompt,
+                        user_prompt=user_prompt,
+                        json_schema=json_schema,
+                        temperature=temperature,
                     )
-                    interaction = await self.client.aio.interactions.create(
-                        model=model,
-                        input=fallback_input,
-                        generation_config={"temperature": temperature},
-                        store=False,
-                    )
-                    raw_text = interaction.output_text or ""
-                    json_str = extract_json_payload(raw_text)
-                    return schema.model_validate_json(json_str)
+                    return schema.model_validate_json(extract_json_payload(raw_text))
                 except Exception as fallback_exc:
                     raise LLMProviderError(
-                        f"Gemini/Gemma ({model}) 結構化輸出失敗：{fallback_exc}"
+                        f"Gemini ({model} 失敗且降級 {fallback_model} 亦失敗)：{fallback_exc}"
                     ) from fallback_exc
             raise LLMProviderError(f"Gemini ({model}) 結構化輸出失敗：{first_exc}") from first_exc
 
@@ -157,15 +175,30 @@ class GeminiProvider(BaseLLMProvider):
     ) -> str:
         model = model_override or self.default_model
         try:
-            interaction = await self.client.aio.interactions.create(
+            raw = await self._call_interactions(
                 model=model,
-                system_instruction=system_prompt,
-                input=user_prompt,
-                generation_config={"temperature": temperature},
-                store=False,
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                json_schema=None,
+                temperature=temperature,
             )
-            return _THINK_BLOCK_RE.sub("", interaction.output_text or "").strip()
+            return _THINK_BLOCK_RE.sub("", raw).strip()
         except Exception as exc:
+            fallback_model = "gemini-3.5-flash-lite"
+            if model != fallback_model:
+                try:
+                    raw = await self._call_interactions(
+                        model=fallback_model,
+                        system_prompt=system_prompt,
+                        user_prompt=user_prompt,
+                        json_schema=None,
+                        temperature=temperature,
+                    )
+                    return _THINK_BLOCK_RE.sub("", raw).strip()
+                except Exception as fallback_exc:
+                    raise LLMProviderError(
+                        f"Gemini ({model} 降級失敗)：{fallback_exc}"
+                    ) from fallback_exc
             raise LLMProviderError(f"Gemini ({model}) 文字生成失敗：{exc}") from exc
 
 

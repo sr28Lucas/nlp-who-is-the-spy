@@ -560,7 +560,10 @@ class GameEngine:
             raise GameEngineError("無效的發言玩家")
 
         if not is_timeout and not player.is_ai:
-            ok, err = validate_human_speech(content, player.word or "")
+            existing = [s.content for s in self.speeches if not s.is_timeout]
+            ok, err = validate_human_speech(
+                content, player.word or "", existing_speeches=existing
+            )
             if not ok:
                 if self.ws_manager:
                     await self.ws_manager.send_to_client(

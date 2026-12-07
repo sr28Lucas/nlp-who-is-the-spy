@@ -114,9 +114,37 @@ async def get_game_history_detail(
 async def list_words_and_models(
     container: ContainerDep,
 ) -> dict[str, Any]:
+    # 動態查詢本機 Ollama 已安裝模型，避免選單列出未下載的模型導致呼叫失敗
+    ollama_provider = OllamaProvider(
+        base_url=container.settings.ollama_base_url,
+        default_model=container.settings.ollama_model,
+    )
+    health = await ollama_provider.check_health()
+    installed_ollama = [m for m in health.get("models", []) if m]
+    if installed_ollama:
+        ollama_options = [
+            {
+                "id": name,
+                "label": f"Ollama · {name}"
+                + ("（本地預設）" if name == container.settings.ollama_model else "（本機已裝）"),
+            }
+            for name in installed_ollama
+        ]
+    else:
+        ollama_options = [
+            {
+                "id": container.settings.ollama_model,
+                "label": f"Ollama · {container.settings.ollama_model}（本地預設）",
+            }
+        ]
+
+    models_payload = {
+        "ollama": ollama_options,
+        "gemini": AVAILABLE_MODELS["gemini"],
+    }
     return {
         "words": [w.model_dump(mode="json") for w in container.room_manager.word_bank],
-        "models": AVAILABLE_MODELS,
+        "models": models_payload,
         "defaults": {
             "offline_mode": container.settings.offline_mode,
             "llm_provider": container.settings.effective_llm_provider,

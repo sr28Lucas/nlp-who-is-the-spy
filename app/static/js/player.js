@@ -285,41 +285,47 @@ function render() {
     state.phase === "GUESS_WORD" && state.guessing_player_id === session.player_id;
   els.guessWordModal.classList.toggle("hidden", !showGuessModal);
 
-  // 5. 賽後猜 AI 視圖
+  // 5. 賽後猜 AI 視圖（送出後自動隱藏選擇卡片與送出按鈕，只留精簡確認）
   if (state.phase === "POST_GAME_GUESS_AI") {
     const winnerText = state.winner === "CIVILIAN_WIN" ? "平民陣營獲勝！" : "臥底陣營獲勝！";
     els.winnerBannerGuessAi.textContent = `勝負已分：${winnerText}`;
     const aiNeed = state.ai_count || 0;
-    els.guessAiHint.textContent = me.has_submitted_ai_guess
-      ? "你已完成投票！請看大螢幕等待主持人揭曉答案"
+    const submitted = Boolean(me.has_submitted_ai_guess);
+    els.guessAiHint.textContent = submitted
+      ? "你已完成最終投票！請看大螢幕等待主持人揭曉答案"
       : `請選出你認為是 AI 的 ${aiNeed} 位玩家（已選 ${selectedAiIds.size} / ${aiNeed}）`;
 
-    els.guessAiCards.innerHTML = state.players
-      .filter((p) => p.id !== session.player_id)
-      .map((p) => {
-        const picked = selectedAiIds.has(p.id);
-        return `
-          <button type="button" data-ai-id="${escapeHtml(p.id)}" ${me.has_submitted_ai_guess ? "disabled" : ""} class="ai-pick-btn p-3.5 rounded-2xl border-2 text-left transition ${picked ? "border-fuchsia-400 bg-fuchsia-500/20 text-white" : "border-slate-800 bg-slate-900 text-slate-300"}">
-            <div class="font-bold text-sm">${escapeHtml(p.nickname)}</div>
-            <div class="text-[11px] mt-0.5 ${picked ? "text-fuchsia-300" : "text-slate-500"}">${picked ? "已勾選為 AI" : "點擊選擇"}</div>
-          </button>`;
-      })
-      .join("");
+    els.guessAiCards.classList.toggle("hidden", submitted);
+    els.submitAiGuessBtn.classList.toggle("hidden", submitted);
 
-    els.guessAiCards.querySelectorAll(".ai-pick-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const pid = btn.dataset.aiId;
-        if (selectedAiIds.has(pid)) {
-          selectedAiIds.delete(pid);
-        } else if (selectedAiIds.size < Math.max(1, aiNeed)) {
-          selectedAiIds.add(pid);
-        }
-        render();
+    if (!submitted) {
+      els.guessAiCards.innerHTML = state.players
+        .filter((p) => p.id !== session.player_id)
+        .map((p) => {
+          const picked = selectedAiIds.has(p.id);
+          return `
+            <button type="button" data-ai-id="${escapeHtml(p.id)}" class="ai-pick-btn p-3.5 rounded-2xl border-2 text-left transition ${picked ? "border-fuchsia-400 bg-fuchsia-500/20 text-white" : "border-slate-800 bg-slate-900 text-slate-300"}">
+              <div class="font-bold text-sm">${escapeHtml(p.nickname)}</div>
+              <div class="text-[11px] mt-0.5 ${picked ? "text-fuchsia-300" : "text-slate-500"}">${picked ? "已勾選為 AI" : "點擊選擇"}</div>
+            </button>`;
+        })
+        .join("");
+
+      els.guessAiCards.querySelectorAll(".ai-pick-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const pid = btn.dataset.aiId;
+          if (selectedAiIds.has(pid)) {
+            selectedAiIds.delete(pid);
+          } else if (selectedAiIds.size < Math.max(1, aiNeed)) {
+            selectedAiIds.add(pid);
+          }
+          render();
+        });
       });
-    });
 
-    els.submitAiGuessBtn.disabled = me.has_submitted_ai_guess || (aiNeed > 0 && selectedAiIds.size === 0);
-    els.submitAiGuessBtn.textContent = me.has_submitted_ai_guess ? "已送出投票，等待揭曉..." : "送出我的猜測";
+      els.submitAiGuessBtn.disabled = aiNeed > 0 && selectedAiIds.size === 0;
+      els.submitAiGuessBtn.textContent = "送出我的猜測";
+    }
   }
 
   // 6. 賽後揭曉視圖

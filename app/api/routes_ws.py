@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
@@ -95,7 +96,12 @@ async def websocket_endpoint(
 
     try:
         while True:
-            raw_msg = await websocket.receive_json()
+            raw_text = await websocket.receive_text()
+            try:
+                raw_msg = json.loads(raw_text)
+            except json.JSONDecodeError:
+                await _send_error(websocket, "無效的 JSON 格式")
+                continue
             if not isinstance(raw_msg, dict):
                 await _send_error(websocket, "無效的訊息格式")
                 continue

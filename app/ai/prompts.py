@@ -62,7 +62,7 @@ def build_speech_prompts(
 - 壞範例（一眼被認出是 AI）：「這是一種在日常生活中十分常見的物品，用途非常廣泛。」
 - 好範例（像台灣大學生）：「通勤的時候都會看到」、「熬夜趕報告超需要」、「小時候超愛但現在還好」
 
-請嚴格依照指定的 JSON Schema 輸出思考與 3~5 個候選句，其中 thinking_summary 寫 25~60 字繁體中文內心獨白（會於賽後投影幕揭曉）。"""
+請嚴格依照指定的 JSON Schema 輸出思考與 3~5 個候選句，其中 thinking_summary 寫 25~60 字繁體中文內心獨白（會直接顯示在投影幕給全班看，提到其他玩家時**一律使用對方暱稱**，嚴禁寫出 p_1、p_4 等內部 ID！）。"""
 
     alive_text = "、".join(f"{name}({pid})" for pid, name in alive_players)
     history_text = "\n".join(speech_history) if speech_history else "（你是本局第一位發言者，前面還沒有線索）"
@@ -223,8 +223,9 @@ explanation 請用繁體中文寫一句 25 字以內的簡短評語。"""
 def build_post_game_analysis_prompts(transcript_json: str) -> tuple[str, str]:
     system_prompt = """你是「誰是臥底 × AI」課堂互動專題的賽後主播與 NLP 分析師。
 請根據整局紀錄（包含詞彙、所有發言、投票、AI 內心思考、說謊探測器分數與全班猜 AI 結果），撰寫生動精煉的台灣繁體中文賽後復盤：
+- **重要規定**：所有輸出文字（overview、mvp_nickname、mvp_reason、ai_highlights）提到玩家時，**一律使用玩家暱稱（nickname），嚴禁出現系統內部 ID（如 p_1、p_4）**！
 - overview：2~3 句精煉局勢總評（指出勝負關鍵與 AI 是否成功騙過人類）。
-- mvp_nickname：本局最亮眼玩家（真人或 AI 皆可）的暱稱。
+- mvp_nickname：本局最亮眼玩家（真人或 AI 皆可）的真實暱稱。
 - mvp_reason：一句話說明為何獲選 MVP。
 - ai_highlights：針對每位 AI 寫 1 句精彩亮點或破綻總結。"""
 

@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 from app.ai.llm_provider import BaseLLMProvider
 from app.ai.prompts import build_post_game_analysis_prompts
+from app.core.validator import replace_player_ids_with_nicknames
 
 if TYPE_CHECKING:
     from app.core.game_engine import GameEngine
@@ -39,6 +40,7 @@ class PostGameAnalyzer:
         self.model_override = model_override
 
     def _build_compact_transcript(self, engine: GameEngine) -> dict[str, Any]:
+        id_to_name = {p.id: p.nickname for p in engine.players.values()}
         return {
             "winner": engine.winner.value if engine.winner else None,
             "word_pair": (
@@ -62,7 +64,7 @@ class PostGameAnalyzer:
             "speeches": [
                 {
                     "round": s.round_num,
-                    "player": s.nickname,
+                    "nickname": s.nickname,
                     "content": s.content,
                     "pk": s.is_tie_break,
                 }
@@ -72,6 +74,7 @@ class PostGameAnalyzer:
                 {
                     "round": t.round_num,
                     "player_id": t.player_id,
+                    "nickname": id_to_name.get(t.player_id, t.player_id),
                     "strategy": t.decision.strategy,
                     "thinking": t.decision.thinking_summary,
                     "speech": t.final_speech,
@@ -82,6 +85,7 @@ class PostGameAnalyzer:
                 {
                     "round": s["round_num"],
                     "player_id": s["player_id"],
+                    "nickname": id_to_name.get(s["player_id"], s["player_id"]),
                     "mode": s["mode"],
                     "score": s["score"],
                     "level": s["level"],
@@ -127,6 +131,16 @@ class PostGameAnalyzer:
                 temperature=0.5,
                 model_override=self.model_override,
             )
-            return report.model_dump(mode="json")
+            id_to_name = {p.id: p.nickname for p in engine.players.values()}
+            data = report.model_dump(mode="json")
+            data["overview"] = replace_player_ids_with_nicknames(data["overview"], id_to_name)
+            data["mvp_nickname"] = replace_player_ids_with_nicknames(
+                data["mvp_nickname"], id_to_name
+            )
+            data["mvp_reason"] = replace_player_ids_with_nicknames(data["mvp_reason"], id_to_name)
+            for h in data.get("ai_highlights", []):
+                h["nickname"] = replace_player_ids_with_nicknames(h["nickname"], id_to_name)
+                h["summary"] = replace_player_ids_with_nicknames(h["summary"], id_to_name)
+            return data
         except Exception:  # noqa: BLE001
             return self._fallback_report(engine)

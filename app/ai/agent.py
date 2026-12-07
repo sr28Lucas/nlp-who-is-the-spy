@@ -25,6 +25,7 @@ from app.config import Settings, get_settings
 from app.core.game_engine import GameEngine
 from app.core.validator import (
     filter_ai_candidates,
+    replace_player_ids_with_nicknames,
     to_traditional_chinese,
     validate_human_speech,
 )
@@ -162,8 +163,15 @@ class AIPlayerAgent:
                     max_length=24,
                 )
                 if chosen is not None:
-                    # 修正句尾不自然的句號，讓語氣更像手機聊天
+                    # 修正句尾不自然的句號，並清除 thinking_summary 內殘留的 p_X 內部 ID
                     chosen = chosen.rstrip("。")
+                    id_to_name = {p.id: p.nickname for p in engine.players.values()}
+                    decision.thinking_summary = replace_player_ids_with_nicknames(
+                        to_traditional_chinese(decision.thinking_summary), id_to_name
+                    )
+                    decision.observed_clues = replace_player_ids_with_nicknames(
+                        decision.observed_clues, id_to_name
+                    )
                     return decision, chosen
                 last_error = "所有候選句皆違反禁用詞或字數超過 24 字"
             except LLMProviderError as exc:
