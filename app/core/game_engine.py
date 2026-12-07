@@ -1137,12 +1137,60 @@ class GameEngine:
             ],
         }
 
+    def _resolve_effective_models(self) -> dict[str, Any]:
+        """解析本局實際執行的 LLM 後端與模型名稱（補齊 config 中為 null 的預設值）。"""
+        from app.config import get_settings
+
+        settings = get_settings()
+        player_provider = (
+            "ollama"
+            if settings.offline_mode
+            else (self.config.llm_provider or settings.effective_llm_provider)
+        )
+        player_model = self.config.llm_model or (
+            settings.gemini_model if player_provider == "gemini" else settings.ollama_model
+        )
+        analyzer_provider = (
+            "ollama"
+            if settings.offline_mode
+            else (self.config.analyzer_provider or settings.effective_analyzer_provider)
+        )
+        analyzer_model = self.config.analyzer_model or (
+            settings.gemini_analyzer_model
+            if analyzer_provider == "gemini"
+            else settings.ollama_analyzer_model
+        )
+        return {
+            "offline_mode": settings.offline_mode,
+            "player_provider": player_provider,
+            "player_model": player_model,
+            "analyzer_provider": analyzer_provider,
+            "analyzer_model": analyzer_model,
+        }
+
     def build_reveal_payload(self) -> dict[str, Any]:
         """組裝賽後完整揭曉與復盤資料（含所有對局原始資料，可供匯出分析）。"""
+        id_to_name = {p.id: p.nickname for p in self.players.values()}
+        enriched_traces = [
+            {
+                **t.model_dump(mode="json"),
+                "nickname": id_to_name.get(t.player_id, t.player_id),
+            }
+            for t in self.ai_traces
+        ]
+        enriched_lie_scores = [
+            {
+                **s,
+                "nickname": s.get("nickname") or id_to_name.get(str(s.get("player_id", "")), ""),
+            }
+            for s in self.lie_scores
+        ]
         return {
             "archive_id": self.last_archive_id,
             "room_code": self.room_code,
             "game_number": self.game_number,
+            "actual_player_count": len(self.ordered_players),
+            "effective_models": self._resolve_effective_models(),
             "config": self.config.model_dump(mode="json"),
             "winner": self.winner.value if self.winner else None,
             "word_pair": self.word_pair.model_dump(mode="json") if self.word_pair else None,
@@ -1158,8 +1206,8 @@ class GameEngine:
                 if self.guess_word_result
                 else None
             ),
-            "ai_traces": [t.model_dump(mode="json") for t in self.ai_traces],
-            "lie_scores": list(self.lie_scores),
+            "ai_traces": enriched_traces,
+            "lie_scores": enriched_lie_scores,
             "ai_guesses": [g.model_dump(mode="json") for g in self.ai_guesses],
             "turing_stats": self.compute_turing_stats(),
             "post_game_summary": self.post_game_summary,

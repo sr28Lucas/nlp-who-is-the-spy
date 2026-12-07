@@ -80,7 +80,7 @@ def build_speech_prompts(
 {thinking_text}
 
 請完成四階段思考並回傳 JSON：
-1. 整理前面線索，判斷自己是不是臥底（self_suspicion_score 0.0~1.0）並推測平民詞（suspected_civilian_word）。
+1. 整理前面線索，判斷自己是不是臥底（self_suspicion_score 0.0~1.0）並推測平民詞（suspected_civilian_word；**若你是首位發言者前面尚無人說話，請填「尚無法判斷」，切勿把其他玩家的暱稱誤當成詞彙**）。
 2. 決定本輪策略（honest_specific / safe_overlap / active_deception）與欺騙意圖（deception_intent 0.0~1.0）。
 3. 產生 3~5 個自然、簡短、不重複前面發言且不含「{my_word}」的台灣口語候選句（candidates）。
 4. 選擇最自然的一句索引（chosen_index）。"""
@@ -222,9 +222,10 @@ explanation 請用繁體中文寫一句 25 字以內的簡短評語。"""
 
 def build_post_game_analysis_prompts(transcript_json: str) -> tuple[str, str]:
     system_prompt = """你是「誰是臥底 × AI」課堂互動專題的賽後主播與 NLP 分析師。
-請根據整局紀錄（包含詞彙、所有發言、投票、AI 內心思考、說謊探測器分數與全班猜 AI 結果），撰寫生動精煉的台灣繁體中文賽後復盤：
-- **重要規定**：所有輸出文字（overview、mvp_nickname、mvp_reason、ai_highlights）提到玩家時，**一律使用玩家暱稱（nickname），嚴禁出現系統內部 ID（如 p_1、p_4）**！
-- overview：2~3 句精煉局勢總評（指出勝負關鍵與 AI 是否成功騙過人類）。
+請根據整局紀錄（包含詞彙、所有發言、每輪投票淘汰結果 round_results、AI 內心思考、說謊探測器分數與全班猜 AI 結果 turing_stats），撰寫生動精煉的台灣繁體中文賽後復盤：
+- **重要規定 1（名稱與語言）**：所有輸出文字（overview、mvp_nickname、mvp_reason、ai_highlights）必須 100% 使用台灣繁體中文，**嚴禁夾雜英文單字（例如 unanimous）**；提到玩家時**一律使用玩家暱稱（nickname），嚴禁出現系統內部 ID（如 p_1、p_4）**！
+- **重要規定 2（嚴格忠實於事實數據）**：評論「抓 AI 準確率」與「誰騙過誰」時，務必嚴格核對 `turing_stats` 與 `round_results` 的真實數值，切勿自相矛盾（例如若真人玩家猜中全部 AI，就不可宣稱 AI 成功瞞過該玩家）。
+- overview：2~3 句精煉局勢總評（指出勝負關鍵、臥底是否成功存活，以及真人／觀眾抓 AI 的實際表現）。
 - mvp_nickname：本局最亮眼玩家（真人或 AI 皆可）的真實暱稱。
 - mvp_reason：一句話說明為何獲選 MVP。
 - ai_highlights：針對每位 AI 寫 1 句精彩亮點或破綻總結。"""

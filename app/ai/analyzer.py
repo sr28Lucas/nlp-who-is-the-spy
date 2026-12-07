@@ -41,6 +41,22 @@ class PostGameAnalyzer:
 
     def _build_compact_transcript(self, engine: GameEngine) -> dict[str, Any]:
         id_to_name = {p.id: p.nickname for p in engine.players.values()}
+        turing = engine.compute_turing_stats()
+        turing_readable = {
+            "overall_perfect_match_rate": turing["perfect_match_rate"],
+            "players_perfect_match_rate": turing["players_only"]["perfect_match_rate"],
+            "spectators_perfect_match_rate": turing["spectators_only"]["perfect_match_rate"],
+            "voter_results": [
+                {
+                    "guesser_nickname": v["guesser_nickname"],
+                    "guesser_type": v["guesser_type"],
+                    "guessed_nicknames": [id_to_name.get(gid, gid) for gid in v["guessed_ids"]],
+                    "correct_count": v["correct_count"],
+                    "total_ai_count": turing["ai_count"],
+                }
+                for v in turing.get("voter_results", [])
+            ],
+        }
         return {
             "winner": engine.winner.value if engine.winner else None,
             "word_pair": (
@@ -70,6 +86,19 @@ class PostGameAnalyzer:
                 }
                 for s in engine.speeches
             ],
+            "round_results": [
+                {
+                    "round": r.round_num,
+                    "eliminated_nickname": r.eliminated_nickname,
+                    "eliminated_is_undercover": r.eliminated_is_undercover,
+                    "is_tie": r.is_tie,
+                    "votes_by_target": {
+                        id_to_name.get(tid, tid): [id_to_name.get(vid, vid) for vid in vids]
+                        for tid, vids in r.voters_by_target.items()
+                    },
+                }
+                for r in engine.round_results
+            ],
             "ai_traces": [
                 {
                     "round": t.round_num,
@@ -92,7 +121,7 @@ class PostGameAnalyzer:
                 }
                 for s in engine.lie_scores
             ],
-            "turing_stats": engine.compute_turing_stats(),
+            "turing_stats": turing_readable,
         }
 
     def _fallback_report(self, engine: GameEngine) -> dict[str, Any]:
