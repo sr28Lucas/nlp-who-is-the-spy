@@ -96,6 +96,21 @@ class GeminiProvider(BaseLLMProvider):
             raise LLMProviderError("未設定有效的 GEMINI_API_KEY，請先於 .env 填入或切換為 Ollama")
         self.default_model = default_model
         self.client = genai.Client(api_key=api_key)
+        # 輕量併發與節流保護：避免多人同時投票瞬間衝破免費方案 15 RPM 上限
+        self._semaphores: dict[str, asyncio.Semaphore] = {}
+        self._rate_locks: dict[str, asyncio.Lock] = {}
+        self._last_call_ts: dict[str, float] = {}
+        self._min_interval_sec: float = 0.6
+
+    async def _pace_model(self, model: str) -> None:
+        lock = self._rate_locks.setdefault(model, asyncio.Lock())
+        async with lock:
+            now = time.monotonic()
+            last = self._last_call_ts.get(model, 0.0)
+            wait_sec = self._min_interval_sec - (now - last)
+            if wait_sec > 0:
+                await asyncio.sleep(wait_sec)
+            self._last_call_ts[model] = time.monotonic()
 
     async def _call_interactions(
         self,
@@ -106,25 +121,28 @@ class GeminiProvider(BaseLLMProvider):
         json_schema: dict[str, Any] | None,
         temperature: float,
     ) -> str:
-        kwargs: dict[str, Any] = {
-            "model": model,
-            "system_instruction": system_prompt,
-            "input": user_prompt,
-            "generation_config": {"temperature": temperature},
-            "store": False,
-            "timeout": 18.0,
-        }
-        if json_schema is not None:
-            kwargs["response_format"] = {
-                "type": "text",
-                "mime_type": "application/json",
-                "schema": json_schema,
+        sem = self._semaphores.setdefault(model, asyncio.Semaphore(2))
+        async with sem:
+            await self._pace_model(model)
+            kwargs: dict[str, Any] = {
+                "model": model,
+                "system_instruction": system_prompt,
+                "input": user_prompt,
+                "generation_config": {"temperature": temperature},
+                "store": False,
+                "timeout": 18.0,
             }
-        interaction = await asyncio.wait_for(
-            self.client.aio.interactions.create(**kwargs),
-            timeout=18.0,
-        )
-        return interaction.output_text or ""
+            if json_schema is not None:
+                kwargs["response_format"] = {
+                    "type": "text",
+                    "mime_type": "application/json",
+                    "schema": json_schema,
+                }
+            interaction = await asyncio.wait_for(
+                self.client.aio.interactions.create(**kwargs),
+                timeout=18.0,
+            )
+            return interaction.output_text or ""
 
     async def generate_structured(
         self,
@@ -161,9 +179,12 @@ class GeminiProvider(BaseLLMProvider):
                     return schema.model_validate_json(extract_json_payload(raw_text))
                 except Exception as fallback_exc:
                     raise LLMProviderError(
-                        f"Gemini ({model} 失敗且降級 {fallback_model} 亦失敗)：{fallback_exc}"
+                        f"Gemini ({model} 失敗且降級 {fallback_model} 亦失敗)："
+                        f"{type(fallback_exc).__name__}: {fallback_exc}"
                     ) from fallback_exc
-            raise LLMProviderError(f"Gemini ({model}) 結構化輸出失敗：{first_exc}") from first_exc
+            raise LLMProviderError(
+                f"Gemini ({model}) 結構化輸出失敗：{type(first_exc).__name__}: {first_exc}"
+            ) from first_exc
 
     async def generate_text(
         self,
@@ -197,9 +218,11 @@ class GeminiProvider(BaseLLMProvider):
                     return _THINK_BLOCK_RE.sub("", raw).strip()
                 except Exception as fallback_exc:
                     raise LLMProviderError(
-                        f"Gemini ({model} 降級失敗)：{fallback_exc}"
+                        f"Gemini ({model} 降級失敗)：{type(fallback_exc).__name__}: {fallback_exc}"
                     ) from fallback_exc
-            raise LLMProviderError(f"Gemini ({model}) 文字生成失敗：{exc}") from exc
+            raise LLMProviderError(
+                f"Gemini ({model}) 文字生成失敗：{type(exc).__name__}: {exc}"
+            ) from exc
 
 
 class OllamaProvider(BaseLLMProvider):
