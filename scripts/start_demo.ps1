@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     誰是臥底 × AI 一鍵啟動腳本（支援 Cloudflare Tunnel / ngrok / 離線區網模式）
 .EXAMPLE
@@ -18,6 +18,7 @@ param(
 $ErrorActionPreference = "Stop"
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
 $WorkspaceParent = Split-Path -Parent $ProjectRoot
+$WorkspaceGrandParent = if ($WorkspaceParent) { Split-Path -Parent $WorkspaceParent } else { $null }
 
 Write-Host "============================================================" -ForegroundColor Cyan
 Write-Host "  誰是臥底 × AI  一鍵 Demo 啟動器" -ForegroundColor Cyan
@@ -26,8 +27,8 @@ Write-Host "============================================================" -Foreg
 # 1. 確保 .env 存在
 $EnvFile = Join-Path $ProjectRoot ".env"
 $EnvExample = Join-Path $ProjectRoot ".env.example"
-if (-not (Test-Path $EnvFile) -and (Test-Path $EnvExample)) {
-    Copy-Item $EnvExample $EnvFile
+if (-not (Test-Path -LiteralPath $EnvFile) -and (Test-Path -LiteralPath $EnvExample)) {
+    Copy-Item -LiteralPath $EnvExample -Destination $EnvFile
     Write-Host "[設定] 已自動由 .env.example 建立 .env（預設使用本地 Ollama qwen3.5:9b）" -ForegroundColor Yellow
 }
 
@@ -41,34 +42,56 @@ if ($Offline) {
 
 $env:APP_PORT = "$Port"
 
-function Find-Binary([string[]]$Names) {
-    foreach ($name in $Names) {
-        $inPath = Get-Command $name -ErrorAction SilentlyContinue
-        if ($inPath) { return $inPath.Source }
-        foreach ($dir in @(
-            (Join-Path $ProjectRoot "tools"),
-            $ProjectRoot,
-            $WorkspaceParent
-        )) {
-            $candidate = Join-Path $dir $name
-            if (Test-Path $candidate) { return $candidate }
+function Find-TunnelBinary {
+    param(
+        [string[]]$CommandNames,
+        [string[]]$FilePatterns
+    )
+
+    # 1) 檢查系統 PATH
+    foreach ($cmd in $CommandNames) {
+        $found = Get-Command $cmd -ErrorAction SilentlyContinue
+        if ($found) { return $found.Source }
+    }
+
+    # 2) 檢查專案內部與外部常見位置（專案根目錄、tools、bin、scripts、上層、上層 tools、上上層、Downloads）
+    $searchDirs = @(
+        (Join-Path $ProjectRoot "tools"),
+        (Join-Path $ProjectRoot "bin"),
+        $ProjectRoot,
+        (Join-Path $ProjectRoot "scripts"),
+        $WorkspaceParent,
+        (Join-Path $WorkspaceParent "tools"),
+        $WorkspaceGrandParent,
+        (Join-Path $env:USERPROFILE "Downloads")
+    ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -Unique
+
+    foreach ($dir in $searchDirs) {
+        foreach ($pattern in $FilePatterns) {
+            $match = Get-ChildItem -LiteralPath $dir -Filter $pattern -File -ErrorAction SilentlyContinue |
+                Sort-Object LastWriteTime -Descending |
+                Select-Object -First 1
+            if ($match) {
+                return $match.FullName
+            }
         }
     }
     return $null
 }
 
 $TunnelProc = $null
-$TunnelLog = Join-Path $env:TEMP "undercover_tunnel_$([guid]::NewGuid().ToString('N').Substring(0,8)).log"
+$TunnelLog = Join-Path $env:TEMP ("undercover_tunnel_" + [guid]::NewGuid().ToString("N").Substring(0, 8) + ".log")
 $PublicUrl = ""
 
 try {
     # 2. 依選項啟動反代並擷取公開 HTTPS 網址
     if ($Tunnel -eq "cloudflare") {
-        $cfExe = Find-Binary @("cloudflared.exe", "cloudflared-windows-amd64.exe", "cloudflared")
+        $cfExe = Find-TunnelBinary -CommandNames @("cloudflared", "cloudflared.exe") -FilePatterns @("cloudflared*.exe")
         if (-not $cfExe) {
-            Write-Host "[警告] 找不到 cloudflared，將改以區網模式啟動（可下載 cloudflared-windows-amd64.exe 放專案或上層目錄）" -ForegroundColor Yellow
+            Write-Host "[警告] 找不到 cloudflared 執行檔（已搜尋 PATH、專案內外與 Downloads），改以區網模式啟動" -ForegroundColor Yellow
         } else {
-            Write-Host "[反代] 啟動 Cloudflare Quick Tunnel ($cfExe)..." -ForegroundColor Cyan
+            Write-Host "[反代] 找到 Cloudflare：$cfExe" -ForegroundColor Cyan
+            Write-Host "[反代] 啟動 Cloudflare Quick Tunnel..." -ForegroundColor Cyan
             $TunnelProc = Start-Process -FilePath $cfExe `
                 -ArgumentList @("tunnel", "--url", "http://127.0.0.1:$Port", "--no-autoupdate") `
                 -RedirectStandardError $TunnelLog `
@@ -76,8 +99,8 @@ try {
 
             for ($i = 0; $i -lt 30; $i++) {
                 Start-Sleep -Milliseconds 500
-                if (Test-Path $TunnelLog) {
-                    $content = Get-Content $TunnelLog -Raw -ErrorAction SilentlyContinue
+                if (Test-Path -LiteralPath $TunnelLog) {
+                    $content = Get-Content -LiteralPath $TunnelLog -Raw -ErrorAction SilentlyContinue
                     if ($content -match "https://[a-zA-Z0-9-]+\.trycloudflare\.com") {
                         $PublicUrl = $Matches[0]
                         break
@@ -93,11 +116,11 @@ try {
             }
         }
     } elseif ($Tunnel -eq "ngrok") {
-        $ngrokExe = Find-Binary @("ngrok.exe", "ngrok")
+        $ngrokExe = Find-TunnelBinary -CommandNames @("ngrok", "ngrok.exe") -FilePatterns @("ngrok*.exe")
         if (-not $ngrokExe) {
-            Write-Host "[警告] 找不到 ngrok.exe，將改以區網模式啟動" -ForegroundColor Yellow
+            Write-Host "[警告] 找不到 ngrok.exe（已搜尋 PATH、專案內外與 Downloads），改以區網模式啟動" -ForegroundColor Yellow
         } else {
-            Write-Host "[反代] 啟動 ngrok ($ngrokExe)..." -ForegroundColor Cyan
+            Write-Host "[反代] 找到 ngrok：$ngrokExe" -ForegroundColor Cyan
             $TunnelProc = Start-Process -FilePath $ngrokExe `
                 -ArgumentList @("http", "$Port") `
                 -NoNewWindow -PassThru
@@ -110,7 +133,9 @@ try {
                         $PublicUrl = $httpsTunnel.public_url
                         break
                     }
-                } catch {}
+                } catch {
+                    # 等待 ngrok 本地 API 就緒
+                }
             }
             if ($PublicUrl) {
                 $env:PUBLIC_BASE_URL = $PublicUrl
@@ -137,15 +162,16 @@ try {
     }
     Write-Host ""
 
-    Set-Location $ProjectRoot
+    Set-Location -LiteralPath $ProjectRoot
     & uv run --no-sync uvicorn app.main:app --host 0.0.0.0 --port $Port --proxy-headers --forwarded-allow-ips="*"
 }
 finally {
     if ($TunnelProc -and -not $TunnelProc.HasExited) {
-        Write-Host "`n[清理] 正在關閉反代進程..." -ForegroundColor Yellow
+        Write-Host ""
+        Write-Host "[清理] 正在關閉反代進程..." -ForegroundColor Yellow
         Stop-Process -Id $TunnelProc.Id -Force -ErrorAction SilentlyContinue
     }
-    if (Test-Path $TunnelLog) {
-        Remove-Item $TunnelLog -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $TunnelLog) {
+        Remove-Item -LiteralPath $TunnelLog -Force -ErrorAction SilentlyContinue
     }
 }
