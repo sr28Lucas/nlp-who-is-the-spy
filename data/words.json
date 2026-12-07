@@ -1,0 +1,242 @@
+[
+  {
+    "id": "w01",
+    "category": "飲品",
+    "civilian": "牛奶",
+    "undercover": "豆漿",
+    "civilian_synonyms": ["鮮奶", "純牛奶", "牛乳"],
+    "undercover_synonyms": ["豆奶", "黃豆漿"]
+  },
+  {
+    "id": "w02",
+    "category": "速食",
+    "civilian": "麥當勞",
+    "undercover": "肯德基",
+    "civilian_synonyms": ["麥當當", "M記", "老麥"],
+    "undercover_synonyms": ["KFC", "肯爺爺"]
+  },
+  {
+    "id": "w03",
+    "category": "飲品",
+    "civilian": "珍珠奶茶",
+    "undercover": "拿鐵咖啡",
+    "civilian_synonyms": ["珍奶", "波霸奶茶"],
+    "undercover_synonyms": ["拿鐵", "咖啡拿鐵"]
+  },
+  {
+    "id": "w04",
+    "category": "動物",
+    "civilian": "貓咪",
+    "undercover": "狗狗",
+    "civilian_synonyms": ["貓", "小貓", "喵星人"],
+    "undercover_synonyms": ["狗", "小狗", "汪星人"]
+  },
+  {
+    "id": "w05",
+    "category": "交通",
+    "civilian": "捷運",
+    "undercover": "高鐵",
+    "civilian_synonyms": ["地鐵", "MRT"],
+    "undercover_synonyms": ["高速鐵路", "台灣高鐵"]
+  },
+  {
+    "id": "w06",
+    "category": "交通",
+    "civilian": "腳踏車",
+    "undercover": "機車",
+    "civilian_synonyms": ["單車", "自行車", "UBike"],
+    "undercover_synonyms": ["摩托車", "歐兜邁", "速克達"]
+  },
+  {
+    "id": "w07",
+    "category": "食物",
+    "civilian": "水餃",
+    "undercover": "鍋貼",
+    "civilian_synonyms": ["餃子"],
+    "undercover_synonyms": ["煎餃"]
+  },
+  {
+    "id": "w08",
+    "category": "食物",
+    "civilian": "泡麵",
+    "undercover": "拉麵",
+    "civilian_synonyms": ["速食麵", "方便麵"],
+    "undercover_synonyms": ["日式拉麵"]
+  },
+  {
+    "id": "w09",
+    "category": "食物",
+    "civilian": "滷肉飯",
+    "undercover": "雞肉飯",
+    "civilian_synonyms": ["肉燥飯", "魯肉飯"],
+    "undercover_synonyms": ["火雞肉飯"]
+  },
+  {
+    "id": "w10",
+    "category": "食物",
+    "civilian": "火鍋",
+    "undercover": "燒烤",
+    "civilian_synonyms": ["涮涮鍋", "小火鍋"],
+    "undercover_synonyms": ["烤肉", "燒肉", "BBQ"]
+  },
+  {
+    "id": "w11",
+    "category": "食物",
+    "civilian": "披薩",
+    "undercover": "蔥油餅",
+    "civilian_synonyms": ["比薩", "Pizza"],
+    "undercover_synonyms": ["蔥抓餅"]
+  },
+  {
+    "id": "w12",
+    "category": "零食",
+    "civilian": "洋芋片",
+    "undercover": "爆米花",
+    "civilian_synonyms": ["薯片"],
+    "undercover_synonyms": ["爆玉米花"]
+  },
+  {
+    "id": "w13",
+    "category": "甜點",
+    "civilian": "冰淇淋",
+    "undercover": "刨冰",
+    "civilian_synonyms": ["霜淇淋", "冰激凌"],
+    "undercover_synonyms": ["剉冰", "雪花冰"]
+  },
+  {
+    "id": "w14",
+    "category": "水果",
+    "civilian": "蘋果",
+    "undercover": "水梨",
+    "civilian_synonyms": ["紅蘋果", "青蘋果"],
+    "undercover_synonyms": ["梨子", "梨"]
+  },
+  {
+    "id": "w15",
+    "category": "水果",
+    "civilian": "西瓜",
+    "undercover": "哈密瓜",
+    "civilian_synonyms": ["大西瓜", "小玉西瓜"],
+    "undercover_synonyms": ["香瓜", "網紋哈密瓜"]
+  },
+  {
+    "id": "w16",
+    "category": "生活",
+    "civilian": "牙刷",
+    "undercover": "梳子",
+    "civilian_synonyms": ["電動牙刷"],
+    "undercover_synonyms": ["髮梳"]
+  },
+  {
+    "id": "w17",
+    "category": "生活",
+    "civilian": "雨傘",
+    "undercover": "雨衣",
+    "civilian_synonyms": ["陽傘", "摺疊傘"],
+    "undercover_synonyms": ["輕便雨衣"]
+  },
+  {
+    "id": "w18",
+    "category": "生活",
+    "civilian": "眼鏡",
+    "undercover": "隱形眼鏡",
+    "civilian_synonyms": ["近視眼鏡", "太陽眼鏡"],
+    "undercover_synonyms": ["隱眼", "日拋"]
+  },
+  {
+    "id": "w19",
+    "category": "生活",
+    "civilian": "枕頭",
+    "undercover": "抱枕",
+    "civilian_synonyms": ["睡枕"],
+    "undercover_synonyms": ["靠枕", "靠墊"]
+  },
+  {
+    "id": "w20",
+    "category": "3C",
+    "civilian": "手機",
+    "undercover": "平板",
+    "civilian_synonyms": ["智慧型手機", "行動電話"],
+    "undercover_synonyms": ["平板電腦", "iPad"]
+  },
+  {
+    "id": "w21",
+    "category": "3C",
+    "civilian": "耳機",
+    "undercover": "喇叭",
+    "civilian_synonyms": ["藍牙耳機", "AirPods"],
+    "undercover_synonyms": ["音響", "藍牙喇叭"]
+  },
+  {
+    "id": "w22",
+    "category": "校園",
+    "civilian": "期中考",
+    "undercover": "期末報告",
+    "civilian_synonyms": ["期中考試"],
+    "undercover_synonyms": ["期末專題", "期末簡報"]
+  },
+  {
+    "id": "w23",
+    "category": "校園",
+    "civilian": "圖書館",
+    "undercover": "咖啡廳",
+    "civilian_synonyms": ["閱覽室", "K書中心"],
+    "undercover_synonyms": ["咖啡館", "星巴克"]
+  },
+  {
+    "id": "w24",
+    "category": "娛樂",
+    "civilian": "電影院",
+    "undercover": "KTV",
+    "civilian_synonyms": ["戲院", "影城"],
+    "undercover_synonyms": ["卡拉OK", "錢櫃", "好樂迪"]
+  },
+  {
+    "id": "w25",
+    "category": "娛樂",
+    "civilian": "YouTube",
+    "undercover": "Netflix",
+    "civilian_synonyms": ["YT", "油管"],
+    "undercover_synonyms": ["網飛"]
+  },
+  {
+    "id": "w26",
+    "category": "娛樂",
+    "civilian": "Instagram",
+    "undercover": "Threads",
+    "civilian_synonyms": ["IG"],
+    "undercover_synonyms": ["脆"]
+  },
+  {
+    "id": "w27",
+    "category": "運動",
+    "civilian": "籃球",
+    "undercover": "排球",
+    "civilian_synonyms": ["打籃球"],
+    "undercover_synonyms": ["打排球"]
+  },
+  {
+    "id": "w28",
+    "category": "場所",
+    "civilian": "便利商店",
+    "undercover": "超市",
+    "civilian_synonyms": ["超商", "7-11", "全家"],
+    "undercover_synonyms": ["全聯", "超級市場", "大賣場"]
+  },
+  {
+    "id": "w29",
+    "category": "場所",
+    "civilian": "夜市",
+    "undercover": "百貨公司",
+    "civilian_synonyms": ["觀光夜市"],
+    "undercover_synonyms": ["商場", "購物中心", "Mall"]
+  },
+  {
+    "id": "w30",
+    "category": "自然",
+    "civilian": "太陽",
+    "undercover": "月亮",
+    "civilian_synonyms": ["日頭", "陽光"],
+    "undercover_synonyms": ["月球", "月光"]
+  }
+]

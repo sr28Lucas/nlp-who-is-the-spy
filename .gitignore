@@ -1,0 +1,37 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Virtual environments & uv
+.venv/
+venv/
+ENV/
+
+# Environment variables & secrets (NEVER commit API keys!)
+.env
+.env.local
+.env.*.local
+
+# Local runtime data & SQLite databases
+data/*.db
+data/*.db-journal
+data/*.db-wal
+data/*.db-shm
+data/batch_results*.csv
+data/batch_results*.json
+
+# IDE & OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
