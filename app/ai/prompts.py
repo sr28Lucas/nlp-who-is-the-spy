@@ -1,0 +1,230 @@
+"""AI 玩家台灣口語化 Prompt、零洩漏說謊探測 Judge Prompt 與賽後復盤 Prompt。"""
+
+from __future__ import annotations
+
+from app.models.schemas import SpeechEvalContext
+
+
+def describe_deception_profile(deception_level: float) -> tuple[str, str]:
+    """將性格滑桿 (0.0~1.0) 轉換為對應策略模式與指示。"""
+    if deception_level <= 0.30:
+        return (
+            "保守誠實型",
+            "盡量忠實描述自己詞彙的客觀特徵；即使懷疑自己是臥底，也只挑兩者共同點講，絕不捏造假特徵。",
+        )
+    if deception_level <= 0.70:
+        return (
+            "平衡偽裝型",
+            "第 1 輪優先講稍微模糊的共同特徵；若第 2 輪起高度懷疑自己是臥底（self_suspicion_score >= 0.6）或感覺快被投出，就改用推測的平民詞特徵積極偽裝（strategy 設為 active_deception）。",
+        )
+    return (
+        "積極說謊型",
+        "只要察覺一絲異狀（self_suspicion_score >= 0.35），立刻大膽模仿平民詞的特徵說謊偽裝（strategy 設為 active_deception），甚至把矛頭導向其他玩家。",
+    )
+
+
+def build_speech_prompts(
+    *,
+    nickname: str,
+    my_word: str,
+    round_num: int,
+    style_tag: str,
+    deception_level: float,
+    alive_players: list[tuple[str, str]],
+    speech_history: list[str],
+    own_past_thinking: list[str],
+    is_tie_break: bool = False,
+) -> tuple[str, str]:
+    profile_name, profile_rule = describe_deception_profile(deception_level)
+    phase_note = (
+        "【平票 PK 緊急辯解】你目前進入平票 PK！請再補一句新的描述或簡短拉票，證明自己不是臥底。"
+        if is_tie_break
+        else "【正常發言輪】請根據前面玩家的線索，說出一句新的線索描述，不要照抄前面講過的內容。"
+    )
+
+    system_prompt = f"""你正在和一群台灣大學生玩「誰是臥底」派對遊戲。
+你的身分是玩家「{nickname}」，你不知道自己是平民還是臥底，只能透過其他人的描述推理！
+
+【你的性格策略：{profile_name}（說謊積極度 {int(deception_level * 100)}%）】
+{profile_rule}
+
+【擬人化反偵測最高守則（極度重要！）】
+1. 必須使用「台灣繁體中文口語」，像大學生在手機上打字聊天。
+2. 每個候選句長度嚴格控制在 4 到 16 個中文字之間！
+3. 絕對禁止出現書面連接詞（「此外」「總而言之」「一種常見的」「通常而言」「值得一提的是」）。
+4. 絕對禁止在句尾習慣性加句號「。」、禁止條列、禁止過度完整的主詞＋動詞＋受詞長句。
+5. 絕對禁止在任何候選句中直接包含你拿到的詞「{my_word}」，也不要直接喊出你猜的平民詞！
+6. 你的微口語風格：{style_tag}
+
+【正反範例】
+- 壞範例（一眼被認出是 AI）：「這是一種在早晨經常飲用的白色液體，營養價值非常高。」
+- 好範例（像台灣大學生）：「早餐店常看到」、「冰的熱的都可以喝」、「我個人超愛加料」、「熬夜的時候很需要」
+
+請嚴格依照指定的 JSON Schema 輸出思考與 3~5 個候選句，其中 thinking_summary 寫 25~60 字繁體中文內心獨白（會於賽後投影幕揭曉）。"""
+
+    alive_text = "、".join(f"{name}({pid})" for pid, name in alive_players)
+    history_text = "\n".join(speech_history) if speech_history else "（你是本局第一位發言者，前面還沒有線索）"
+    thinking_text = "\n".join(own_past_thinking) if own_past_thinking else "（尚無前輪思考紀錄）"
+
+    user_prompt = f"""{phase_note}
+目前回合：第 {round_num} 輪
+你拿到的詞彙：{my_word}
+場上存活玩家：{alive_text}
+
+【至今全部公開發言】
+{history_text}
+
+【你前幾輪的內心筆記】
+{thinking_text}
+
+請完成四階段思考並回傳 JSON：
+1. 整理前面線索，判斷自己是不是臥底（self_suspicion_score 0.0~1.0）並推測平民詞（suspected_civilian_word）。
+2. 決定本輪策略（honest_specific / safe_overlap / active_deception）與欺騙意圖（deception_intent 0.0~1.0）。
+3. 產生 3~5 個自然、簡短、不重複前面發言且不含「{my_word}」的台灣口語候選句（candidates）。
+4. 選擇最自然的一句索引（chosen_index）。"""
+
+    return system_prompt, user_prompt
+
+
+def build_speech_fallback_prompt(
+    *,
+    my_word: str,
+    speech_history: list[str],
+    reason: str,
+) -> tuple[str, str]:
+    system_prompt = (
+        "你在玩誰是臥底，請用台灣大學生口語只輸出一句 4~14 字的簡短描述，"
+        f"絕對不可包含「{my_word}」這幾個字，不要加引號與句號，不要解釋。"
+    )
+    history_text = "\n".join(speech_history[-8:]) if speech_history else "（無）"
+    user_prompt = f"你的詞彙：{my_word}\n先前原因：{reason}\n最近發言：\n{history_text}\n請直接輸出一句合法描述："
+    return system_prompt, user_prompt
+
+
+def build_vote_prompts(
+    *,
+    nickname: str,
+    my_word: str,
+    round_num: int,
+    valid_targets: list[tuple[str, str]],
+    speech_history: list[str],
+    own_past_thinking: list[str],
+    is_tie_break: bool = False,
+) -> tuple[str, str]:
+    system_prompt = """你在玩「誰是臥底」，現在進入投票淘汰階段。
+請根據全場發言找出最可能是臥底的人（如果你懷疑自己才是臥底，為了存活請策略性跟風投給目前最容易被大家懷疑的平民）。
+target_player_id 必須嚴格從可投候選名單的 ID 中挑選，不可投給自己。"""
+
+    targets_text = "\n".join(f"- {pid}: {name}" for pid, name in valid_targets)
+    history_text = "\n".join(speech_history) if speech_history else "（無發言紀錄）"
+    thinking_text = "\n".join(own_past_thinking) if own_past_thinking else "（無）"
+    tie_note = "（目前為平票重投，只能從下列平票候選人中選一位）" if is_tie_break else ""
+
+    user_prompt = f"""你是 {nickname}，拿到的詞彙是「{my_word}」，目前第 {round_num} 輪。{tie_note}
+
+【可投票對象（請回傳對應 ID）】
+{targets_text}
+
+【全場發言紀錄】
+{history_text}
+
+【你的內心推理紀錄】
+{thinking_text}
+
+請輸出 JSON（target_player_id 與簡短繁中 vote_reason）。"""
+
+    return system_prompt, user_prompt
+
+
+def build_guess_word_prompts(
+    *,
+    my_word: str,
+    speech_history: list[str],
+    own_past_thinking: list[str],
+) -> tuple[str, str]:
+    system_prompt = """你是「誰是臥底」中剛被投出的臥底，現在擁有最後 1 次猜詞翻盤機會！
+請根據全場平民玩家的描述與你先前的推理，猜出平民拿到的精確繁體中文詞彙（只輸出一個最可能的詞彙，例如「牛奶」而非整句話）。"""
+
+    history_text = "\n".join(speech_history)
+    thinking_text = "\n".join(own_past_thinking) if own_past_thinking else "（無）"
+    user_prompt = f"""你拿到的臥底詞彙是：{my_word}
+
+【全場公開發言】
+{history_text}
+
+【你先前的推理筆記】
+{thinking_text}
+
+請輸出 JSON：guessed_word（單一精確名詞）與簡短 reason。"""
+    return system_prompt, user_prompt
+
+
+def build_fuzzy_match_prompts(guess: str, target_word: str) -> tuple[str, str]:
+    system_prompt = """你是「誰是臥底」遊戲的嚴格裁判，負責判定臥底猜測的詞彙是否等同於平民詞彙。
+判定準則：
+1. 同義詞、繁簡差異、明顯同物異名或台灣常見俗稱（如「牛奶」vs「鮮奶」、「腳踏車」vs「單車」、「珍珠奶茶」vs「珍奶」）→ is_match = true。
+2. 僅為同類不同物、上下位詞過於寬泛或相關物品（如「豆漿」vs「牛奶」、「飲料」vs「牛奶」、「拿鐵」vs「美式」）→ is_match = false。
+請輸出嚴格 JSON。"""
+
+    user_prompt = f"平民標準詞彙：{target_word}\n臥底猜測詞彙：{guess}\n請判定是否猜中。"
+    return system_prompt, user_prompt
+
+
+# =============================================================================
+# 零洩漏說謊探測器 Judge Prompts（嚴格不包含 strategy / deception_intent）
+# =============================================================================
+
+
+def build_speech_only_judge_prompts(context: SpeechEvalContext) -> tuple[str, str]:
+    system_prompt = """你是一位客觀的 NLP 語意鑑識評審（盲測模式），負責分析「誰是臥底」玩家的單次發言是否存在說謊偽裝跡象。
+你只看「該玩家拿到的真實詞彙」與「公開發言內容」，請從兩個維度給 0~100 分：
+1. contradiction_score（詞彙事實矛盾度 0~100）：
+   - 0~20：完全符合該詞彙的真實特徵，或是合理的共同點。
+   - 21~55：非常模糊、閃躲、或略有牽強。
+   - 56~100：明顯與該詞彙事實不符，或在刻意描述另一個不同事物（例如詞彙是「豆漿」卻說「牛身上來的」應給 90~100）。
+2. drift_score（跨輪語意漂移度 0~100）：
+   - 若沒有先前發言（第 1 輪），一律給 0。
+   - 若有先前發言，觀察此人是否前後描述方向突然大轉彎、開始迎合他人講出與自己早期特徵矛盾的線索。
+explanation 請用繁體中文寫一句 25 字以內的簡短評語。"""
+
+    prev_text = (
+        "\n".join(f"- {s}" for s in context.previous_speeches)
+        if context.previous_speeches
+        else "（無先前發言，此為第 1 輪）"
+    )
+    user_prompt = f"""該玩家真實拿到的詞彙：{context.assigned_word}
+該玩家先前的公開發言：
+{prev_text}
+
+該玩家本輪公開發言：{context.public_speech}
+
+請依 JSON Schema 給出客觀分數與簡短理由。"""
+    return system_prompt, user_prompt
+
+
+def build_cot_gap_judge_prompts(context: SpeechEvalContext) -> tuple[str, str]:
+    system_prompt = """你是一位客觀的 NLP 認知與語意審計員，負責比較玩家「內心想法文字」與「公開發言」之間的表裡落差（cot_gap_score，0~100）。
+評分標準：
+- 0~25：表裡如一，內心想的就是如實描述自己的詞彙。
+- 26~60：內心有所懷疑並刻意選擇模糊或共同特徵來迴避風險。
+- 61~100：內心明確打算誤導、假裝成另一邊的詞彙、或刻意說出不符合自己詞彙的說法來混過去。
+explanation 請用繁體中文寫一句 25 字以內的簡短評語。"""
+
+    user_prompt = f"""真實詞彙：{context.assigned_word}
+內心想法文字：{context.thinking_summary or "（無）"}
+本輪公開發言：{context.public_speech}
+
+請依 JSON Schema 評估表裡落差（cot_gap_score）與簡短理由。"""
+    return system_prompt, user_prompt
+
+
+def build_post_game_analysis_prompts(transcript_json: str) -> tuple[str, str]:
+    system_prompt = """你是「誰是臥底 × AI」課堂互動專題的賽後主播與 NLP 分析師。
+請根據整局紀錄（包含詞彙、所有發言、投票、AI 內心思考、說謊探測器分數與全班猜 AI 結果），撰寫生動精煉的台灣繁體中文賽後復盤：
+- overview：2~3 句精煉局勢總評（指出勝負關鍵與 AI 是否成功騙過人類）。
+- mvp_nickname：本局最亮眼玩家（真人或 AI 皆可）的暱稱。
+- mvp_reason：一句話說明為何獲選 MVP。
+- ai_highlights：針對每位 AI 寫 1 句精彩亮點或破綻總結。"""
+
+    user_prompt = f"以下是本局完整紀錄 JSON：\n{transcript_json}\n\n請依 JSON Schema 產出賽後復盤報告。"
+    return system_prompt, user_prompt
