@@ -129,6 +129,15 @@ def test_filter_ai_candidates_fallback_and_bounds() -> None:
     )
     assert chosen_oob == "早餐店買得到"
 
+    # 簡體與大陸用語淨化 + 自動避開自己先前重複講過的句子
+    chosen_tc = filter_ai_candidates(
+        candidates=["我平常都愛加配料", "我都爱加冰块和加小料"],
+        chosen_index=0,
+        own_word="牛奶",
+        previous_own_speeches=["我平常都愛加配料"],
+    )
+    assert chosen_tc == "我都愛加冰塊和加配料"
+
     # 全數違規或過長回傳 None
     assert (
         filter_ai_candidates(

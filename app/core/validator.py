@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-# 常見繁簡對照（確保簡體輸入也能被正確正規化比對，不需額外龐大套件）
+# 常見簡體→台灣繁體轉換表（供正規化比對與 AI 輸出繁體淨化）
 _S2T_MAP = str.maketrans(
     {
         "浆": "漿",
@@ -12,9 +12,7 @@ _S2T_MAP = str.maketrans(
         "当": "當",
         "劳": "勞",
         "猫": "貓",
-        "捷": "捷",
         "运": "運",
-        "高": "高",
         "铁": "鐵",
         "脚": "腳",
         "车": "車",
@@ -37,13 +35,11 @@ _S2T_MAP = str.maketrans(
         "隐": "隱",
         "头": "頭",
         "脑": "腦",
-        "耳": "耳",
         "图": "圖",
         "书": "書",
         "馆": "館",
         "厅": "廳",
         "电": "電",
-        "影": "影",
         "视": "視",
         "篮": "籃",
         "场": "場",
@@ -54,8 +50,88 @@ _S2T_MAP = str.maketrans(
         "饮": "飲",
         "扫": "掃",
         "码": "碼",
+        "爱": "愛",
+        "块": "塊",
+        "这": "這",
+        "欢": "歡",
+        "觉": "覺",
+        "还": "還",
+        "点": "點",
+        "说": "說",
+        "热": "熱",
+        "来": "來",
+        "个": "個",
+        "们": "們",
+        "样": "樣",
+        "没": "沒",
+        "时": "時",
+        "买": "買",
+        "卖": "賣",
+        "里": "裡",
+        "种": "種",
+        "经": "經",
+        "过": "過",
+        "会": "會",
+        "对": "對",
+        "较": "較",
+        "应": "應",
+        "该": "該",
+        "给": "給",
+        "让": "讓",
+        "从": "從",
+        "进": "進",
+        "开": "開",
+        "关": "關",
+        "东": "東",
+        "话": "話",
+        "听": "聽",
+        "见": "見",
+        "带": "帶",
+        "适": "適",
+        "简": "簡",
+        "长": "長",
+        "轻": "輕",
+        "贵": "貴",
+        "学": "學",
+        "课": "課",
+        "试": "試",
+        "题": "題",
+        "错": "錯",
+        "难": "難",
+        "边": "邊",
+        "实": "實",
+        "际": "際",
+        "感": "感",
+        "满": "滿",
+        "装": "裝",
+        "凉": "涼",
+        "冻": "凍",
+        "汤": "湯",
+        "甜": "甜",
+        "咸": "鹹",
+        "辣": "辣",
+        "颜": "顏",
+        "质": "質",
+        "类": "類",
+        "选": "選",
+        "择": "擇",
+        "现": "現",
+        "总": "總",
+        "结": "結",
+        "条": "條",
+        "件": "件",
+        "价": "價",
+        "钱": "錢",
     }
 )
+
+
+def to_traditional_chinese(text: str) -> str:
+    """將模型偶發輸出的常見簡體字與大陸用語淨化為台灣繁體口語。"""
+    converted = text.translate(_S2T_MAP)
+    for src, dst in (("小料", "配料"), ("酸奶", "優格"), ("視頻", "影片"), ("軟件", "軟體")):
+        converted = converted.replace(src, dst)
+    return converted
 
 _STRIP_PATTERN = re.compile(
     r"[\s\u3000`~!@#$%^&*()\-_=+\[\]{}\\|;:'\",.<>/?，。！？、；：「」『』（）【】《》—…～·]+"
@@ -100,9 +176,10 @@ def filter_ai_candidates(
     chosen_index: int,
     own_word: str,
     suspected_other_word: str | None = None,
+    previous_own_speeches: list[str] | None = None,
     max_length: int = 24,
 ) -> str | None:
-    """從 AI 候選句中選出第一句合規且不越界的句子。
+    """從 AI 候選句中選出第一句合規、不越界且不重複自己先前發言的句子。
 
     優先檢查 chosen_index，若不合規則依序檢查其餘候選句。
     """
@@ -118,9 +195,12 @@ def filter_ai_candidates(
 
     norm_own = normalize_text(own_word)
     norm_other = normalize_text(suspected_other_word) if suspected_other_word else ""
+    prev_norms = {normalize_text(s) for s in (previous_own_speeches or []) if normalize_text(s)}
+
+    fallback_valid: str | None = None
 
     for idx in ordered_indices:
-        text = candidates[idx].strip()
+        text = to_traditional_chinese(candidates[idx].strip())
         if not text or len(text) > max_length:
             continue
         norm_text = normalize_text(text)
@@ -130,9 +210,13 @@ def filter_ai_candidates(
             continue
         if norm_other and norm_other != norm_own and norm_other in norm_text:
             continue
+        if norm_text in prev_norms:
+            if fallback_valid is None:
+                fallback_valid = text
+            continue
         return text
 
-    return None
+    return fallback_valid
 
 
 def exact_or_synonym_match(

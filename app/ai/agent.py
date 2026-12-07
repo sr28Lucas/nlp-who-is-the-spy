@@ -23,7 +23,11 @@ from app.ai.prompts import (
 )
 from app.config import Settings, get_settings
 from app.core.game_engine import GameEngine
-from app.core.validator import filter_ai_candidates, validate_human_speech
+from app.core.validator import (
+    filter_ai_candidates,
+    to_traditional_chinese,
+    validate_human_speech,
+)
 from app.models.schemas import (
     AIGuessWordDecision,
     AISpeechDecision,
@@ -146,11 +150,15 @@ class AIPlayerAgent:
                     model_override=model,
                 )
                 last_decision = decision
+                own_prev_speeches = [
+                    s.content for s in engine.speeches if s.player_id == player.id and not s.is_timeout
+                ]
                 chosen = filter_ai_candidates(
                     candidates=decision.candidates,
                     chosen_index=decision.chosen_index,
                     own_word=my_word,
                     suspected_other_word=decision.suspected_civilian_word,
+                    previous_own_speeches=own_prev_speeches,
                     max_length=24,
                 )
                 if chosen is not None:
@@ -172,7 +180,9 @@ class AIPlayerAgent:
             raw = await provider.generate_text(
                 fb_sys, fb_user, temperature=0.7, model_override=model
             )
-            cleaned = raw.strip().strip("「」\"'").splitlines()[0].rstrip("。")
+            cleaned = to_traditional_chinese(
+                raw.strip().strip("「」\"'").splitlines()[0].rstrip("。")
+            )
             ok, _ = validate_human_speech(cleaned, my_word, max_length=24)
             if ok:
                 fallback_speech = cleaned
