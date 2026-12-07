@@ -144,6 +144,8 @@ class GameEngine:
         self.round_num: int = 0
         self.word_pair: WordPair | None = None
         self.winner: WinnerSide | None = None
+        self.win_reason_code: str | None = None
+        self.win_reason: str | None = None
         self.deadline_ts: float | None = None
 
         # 參與者
@@ -849,17 +851,29 @@ class GameEngine:
                 await self._enter_guess_word(eliminated_id)
                 return
 
-            await self._finish_game(WinnerSide.CIVILIAN_WIN)
+            await self._finish_game(
+                WinnerSide.CIVILIAN_WIN,
+                reason_code="ALL_UNDERCOVERS_ELIMINATED",
+                reason="所有臥底皆已被投票出局，平民陣營獲勝！",
+            )
             return
 
         # 2. 臥底人數大於等於平民
         if alive_spy >= alive_civ:
-            await self._finish_game(WinnerSide.UNDERCOVER_WIN)
+            await self._finish_game(
+                WinnerSide.UNDERCOVER_WIN,
+                reason_code="UNDERCOVER_OUTNUMBERED",
+                reason=f"存活臥底人數（{alive_spy} 人）已大於等於平民（{alive_civ} 人），臥底陣營壓制獲勝！",
+            )
             return
 
         # 3. 達到最大回合上限，臥底存活勝利
         if self.round_num >= self.config.max_rounds:
-            await self._finish_game(WinnerSide.UNDERCOVER_WIN)
+            await self._finish_game(
+                WinnerSide.UNDERCOVER_WIN,
+                reason_code="MAX_ROUNDS_SURVIVED",
+                reason=f"撐滿最大 {self.config.max_rounds} 回合且仍有臥底存活，臥底潛伏獲勝！",
+            )
             return
 
         # 4. 勝負未分，進入下一輪
@@ -921,8 +935,18 @@ class GameEngine:
             reason=reason,
         )
 
-        winner = WinnerSide.UNDERCOVER_WIN if is_match else WinnerSide.CIVILIAN_WIN
-        await self._finish_game(winner)
+        if is_match:
+            await self._finish_game(
+                WinnerSide.UNDERCOVER_WIN,
+                reason_code="GUESS_WORD_FLIP",
+                reason=f"最後臥底「{spy.nickname}」出局後猜中平民詞「{target}」（作答：{cleaned}），成功逆轉翻盤！",
+            )
+        else:
+            await self._finish_game(
+                WinnerSide.CIVILIAN_WIN,
+                reason_code="GUESS_WORD_FAILED",
+                reason=f"最後臥底「{spy.nickname}」出局後猜詞「{cleaned or '未作答'}」失敗（正確為「{target}」），平民守住勝利！",
+            )
         return self.guess_word_result
 
     async def fail_guess_word(self) -> GuessWordResult:
@@ -940,16 +964,30 @@ class GameEngine:
             is_match=False,
             reason="猜詞超時或主持人判定翻盤失敗",
         )
-        await self._finish_game(WinnerSide.CIVILIAN_WIN)
+        await self._finish_game(
+            WinnerSide.CIVILIAN_WIN,
+            reason_code="GUESS_WORD_TIMEOUT",
+            reason=f"最後臥底「{spy_name}」猜詞超時或放棄翻盤（平民詞為「{target}」），平民獲勝！",
+        )
         return self.guess_word_result
 
     # =========================================================================
     # 賽後猜 AI、揭曉與再開一局
     # =========================================================================
 
-    async def _finish_game(self, winner: WinnerSide) -> None:
+    async def _finish_game(
+        self,
+        winner: WinnerSide,
+        *,
+        reason_code: str = "GAME_OVER",
+        reason: str = "",
+    ) -> None:
         self._cancel_timer()
         self.winner = winner
+        self.win_reason_code = reason_code
+        self.win_reason = reason or (
+            "平民陣營達成勝利條件" if winner == WinnerSide.CIVILIAN_WIN else "臥底陣營達成勝利條件"
+        )
         await self._persist_room()
 
         # 無頭純 AI 批次模式直接進入 ANALYSIS_REVEAL；互動模式先進入 POST_GAME_GUESS_AI
@@ -1193,6 +1231,9 @@ class GameEngine:
             "effective_models": self._resolve_effective_models(),
             "config": self.config.model_dump(mode="json"),
             "winner": self.winner.value if self.winner else None,
+            "win_reason_code": self.win_reason_code,
+            "win_reason": self.win_reason,
+            "rounds_played": self.round_num,
             "word_pair": self.word_pair.model_dump(mode="json") if self.word_pair else None,
             "players": [
                 p.to_reveal(has_voted=(p.id in self.current_votes)).model_dump(mode="json")
@@ -1274,6 +1315,8 @@ class GameEngine:
         self.round_num = 0
         self.word_pair = None
         self.winner = None
+        self.win_reason_code = None
+        self.win_reason = None
         self.deadline_ts = None
         self.turn_order.clear()
         self.speaking_queue.clear()
@@ -1338,6 +1381,8 @@ class GameEngine:
             "tie_candidates": list(self.tie_candidates),
             "guessing_player_id": self.guessing_player_id,
             "winner": self.winner.value if self.winner else None,
+            "win_reason_code": self.win_reason_code,
+            "win_reason": self.win_reason,
             "players": players_data,
             "human_player_count": len(self.human_players),
             "spectator_count": len(self.spectators),

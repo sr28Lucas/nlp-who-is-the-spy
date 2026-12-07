@@ -69,6 +69,9 @@ function findName(pid) {
 
 function renderReveal(rev) {
   const winnerText = rev.winner === "CIVILIAN_WIN" ? "平民陣營獲勝！" : "臥底陣營獲勝！";
+  const winReasonHtml = rev.win_reason
+    ? `<div class="inline-block px-3 py-1 rounded-full text-sm font-bold ${rev.winner === "CIVILIAN_WIN" ? "bg-sky-500/20 text-sky-200 border border-sky-400/40" : "bg-rose-500/20 text-rose-200 border border-rose-400/40"}">${escapeHtml(rev.win_reason)}</div>`
+    : "";
   const wordsHtml = rev.word_pair
     ? `平民詞「<span class="text-sky-300">${escapeHtml(rev.word_pair.civilian)}</span>」 vs 臥底詞「<span class="text-rose-300">${escapeHtml(rev.word_pair.undercover)}</span>」`
     : "";
@@ -78,8 +81,9 @@ function renderReveal(rev) {
     : "";
 
   els.revealHeaderCard.innerHTML = `
-    <div class="space-y-1">
+    <div class="space-y-2">
       <div class="text-3xl font-black text-white">${winnerText}</div>
+      ${winReasonHtml}
       <div class="text-xl font-bold text-slate-200">${wordsHtml}</div>
     </div>
     <div>${summaryHtml}</div>

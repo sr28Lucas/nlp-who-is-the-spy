@@ -293,14 +293,16 @@ function renderContextualActions() {
       cls: "sm:col-span-2 py-3 bg-rose-500/25 hover:bg-rose-500/40 border border-rose-400/50 text-rose-200 font-black text-sm",
     });
   } else if (phase === "POST_GAME_GUESS_AI") {
-    hint = `玩家 ${state.final_player_ai_guess_count}/${state.human_player_count} · 觀眾 ${state.final_spectator_ai_guess_count} 人已投`;
+    const winInfo = state.win_reason ? `${state.win_reason}｜` : "";
+    hint = `${winInfo}玩家 ${state.final_player_ai_guess_count}/${state.human_player_count} · 觀眾 ${state.final_spectator_ai_guess_count} 人已投`;
     buttons.push({
       action: "REVEAL",
       label: "結束全班投票並揭曉答案！",
       cls: "sm:col-span-2 py-3.5 bg-gradient-to-r from-sky-500 to-fuchsia-500 hover:from-sky-400 hover:to-fuchsia-400 text-white font-black text-base",
     });
   } else if (phase === "ANALYSIS_REVEAL") {
-    hint = state.last_archive_id ? `已自動存檔：${state.last_archive_id}` : "本局已揭曉";
+    const winInfo = state.win_reason ? `${state.win_reason}｜` : "";
+    hint = `${winInfo}${state.last_archive_id ? `已自動存檔：${state.last_archive_id}` : "本局已揭曉"}`;
     buttons.push({
       action: "EXPORT",
       label: "下載完整對局 JSON",

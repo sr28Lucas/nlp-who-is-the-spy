@@ -43,9 +43,20 @@ class PostGameAnalyzer:
         id_to_name = {p.id: p.nickname for p in engine.players.values()}
         turing = engine.compute_turing_stats()
         turing_readable = {
+            "total_voters": turing["total_voters"],
+            "ai_count": turing["ai_count"],
             "overall_perfect_match_rate": turing["perfect_match_rate"],
-            "players_perfect_match_rate": turing["players_only"]["perfect_match_rate"],
-            "spectators_perfect_match_rate": turing["spectators_only"]["perfect_match_rate"],
+            "players_only": {
+                "total_voters": turing["players_only"]["total_voters"],
+                "eligible_voters": turing["players_only"].get("eligible_voters", 0),
+                "perfect_match_rate": turing["players_only"]["perfect_match_rate"],
+            },
+            "spectators_only": {
+                "total_voters": turing["spectators_only"]["total_voters"],
+                "eligible_voters": turing["spectators_only"].get("eligible_voters", 0),
+                "perfect_match_rate": turing["spectators_only"]["perfect_match_rate"],
+            },
+            "player_suspicion_rates": turing.get("player_suspicion_rates", []),
             "voter_results": [
                 {
                     "guesser_nickname": v["guesser_nickname"],
@@ -58,7 +69,22 @@ class PostGameAnalyzer:
             ],
         }
         return {
+            "game_meta": {
+                "actual_player_count": len(engine.ordered_players),
+                "ai_count": len(engine.ai_players),
+                "undercover_count": engine.config.undercover_count,
+                "deception_level": engine.config.deception_level,
+                "rounds_played": engine.round_num,
+                "max_rounds": engine.config.max_rounds,
+            },
             "winner": engine.winner.value if engine.winner else None,
+            "win_reason_code": engine.win_reason_code,
+            "win_reason": engine.win_reason,
+            "guess_word_result": (
+                engine.guess_word_result.model_dump(mode="json")
+                if engine.guess_word_result
+                else None
+            ),
             "word_pair": (
                 {
                     "civilian": engine.word_pair.civilian,
@@ -73,6 +99,7 @@ class PostGameAnalyzer:
                     "nickname": p.nickname,
                     "is_ai": p.is_ai,
                     "role": p.role.value if p.role else None,
+                    "word": p.word,
                     "is_alive": p.is_alive,
                 }
                 for p in engine.ordered_players
@@ -83,6 +110,7 @@ class PostGameAnalyzer:
                     "nickname": s.nickname,
                     "content": s.content,
                     "pk": s.is_tie_break,
+                    "timeout": s.is_timeout,
                 }
                 for s in engine.speeches
             ],
@@ -92,6 +120,7 @@ class PostGameAnalyzer:
                     "eliminated_nickname": r.eliminated_nickname,
                     "eliminated_is_undercover": r.eliminated_is_undercover,
                     "is_tie": r.is_tie,
+                    "no_elimination_reason": r.no_elimination_reason,
                     "votes_by_target": {
                         id_to_name.get(tid, tid): [id_to_name.get(vid, vid) for vid in vids]
                         for tid, vids in r.voters_by_target.items()
@@ -105,6 +134,9 @@ class PostGameAnalyzer:
                     "player_id": t.player_id,
                     "nickname": id_to_name.get(t.player_id, t.player_id),
                     "strategy": t.decision.strategy,
+                    "self_suspicion_score": t.decision.self_suspicion_score,
+                    "suspected_civilian_word": t.decision.suspected_civilian_word,
+                    "deception_intent": t.decision.deception_intent,
                     "thinking": t.decision.thinking_summary,
                     "speech": t.final_speech,
                 }
@@ -118,6 +150,10 @@ class PostGameAnalyzer:
                     "mode": s["mode"],
                     "score": s["score"],
                     "level": s["level"],
+                    "contradiction_score": s.get("contradiction_score"),
+                    "drift_score": s.get("drift_score"),
+                    "cot_gap_score": s.get("cot_gap_score"),
+                    "explanation": s.get("explanation"),
                 }
                 for s in engine.lie_scores
             ],
@@ -141,8 +177,9 @@ class PostGameAnalyzer:
             }
             for p in engine.ai_players
         ]
+        reason_text = f"（{engine.win_reason}）" if engine.win_reason else ""
         return {
-            "overview": f"本局 {words}，最終由{winner_text}！賽後全班猜 AI 共有 {turing['total_voters']} 人參與，完全命中率為 {turing['perfect_match_rate']}%。",
+            "overview": f"本局 {words}，最終由{winner_text}{reason_text}！賽後全班猜 AI 共有 {turing['total_voters']} 人參與，完全命中率為 {turing['perfect_match_rate']}%。",
             "mvp_nickname": mvp,
             "mvp_reason": "關鍵輪次表現穩定，帶動全場推理節奏。",
             "ai_highlights": highlights,

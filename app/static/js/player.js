@@ -288,7 +288,8 @@ function render() {
   // 5. 賽後猜 AI 視圖（送出後自動隱藏選擇卡片與送出按鈕，只留精簡確認）
   if (state.phase === "POST_GAME_GUESS_AI") {
     const winnerText = state.winner === "CIVILIAN_WIN" ? "平民陣營獲勝！" : "臥底陣營獲勝！";
-    els.winnerBannerGuessAi.textContent = `勝負已分：${winnerText}`;
+    const reasonSuffix = state.win_reason ? `（${state.win_reason}）` : "";
+    els.winnerBannerGuessAi.textContent = `勝負已分：${winnerText}${reasonSuffix}`;
     const aiNeed = state.ai_count || 0;
     const submitted = Boolean(me.has_submitted_ai_guess);
     els.guessAiHint.textContent = submitted
@@ -338,8 +339,12 @@ function render() {
     const wordsLine = rev.word_pair
       ? `平民詞「${escapeHtml(rev.word_pair.civilian)}」 vs 臥底詞「${escapeHtml(rev.word_pair.undercover)}」`
       : "";
+    const reasonLine = rev.win_reason
+      ? `<div class="text-xs text-amber-200 font-semibold">${escapeHtml(rev.win_reason)}</div>`
+      : "";
     els.revealSummaryCard.innerHTML = `
       <div class="text-xs font-bold text-sky-300">${rev.winner === "CIVILIAN_WIN" ? "平民獲勝" : "臥底獲勝"}</div>
+      ${reasonLine}
       <div class="text-base font-bold text-white">${wordsLine}</div>
       ${scoreLine}
     `;
