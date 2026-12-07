@@ -128,6 +128,11 @@ function renderReveal(rev) {
     });
   });
 
+  const STRATEGY_LABELS = {
+    active_deception: "積極說謊偽裝",
+    safe_overlap: "安全共同特徵",
+    honest_specific: "誠實具體描述",
+  };
   const activeTraces = (rev.ai_traces || []).filter((t) => t.player_id === selectedAiTabId);
   if (!activeTraces.length) {
     els.aiThinkingTimeline.innerHTML = `<div class="text-slate-500 text-center py-8">此 AI 尚無思考鏈紀錄</div>`;
@@ -135,10 +140,11 @@ function renderReveal(rev) {
     els.aiThinkingTimeline.innerHTML = activeTraces
       .map((t) => {
         const isDeceptive = t.decision.strategy === "active_deception";
+        const strategyLabel = STRATEGY_LABELS[t.decision.strategy] || t.decision.strategy;
         return `
           <div class="rounded-2xl p-4 border ${isDeceptive ? "bg-rose-950/40 border-rose-400/50" : "bg-slate-950 border-slate-800"} space-y-2">
             <div class="flex items-center justify-between text-sm">
-              <span class="font-black ${isDeceptive ? "text-rose-300" : "text-sky-300"}">第 ${t.round_num} 輪 · ${escapeHtml(t.decision.strategy)}</span>
+              <span class="font-black ${isDeceptive ? "text-rose-300" : "text-sky-300"}">第 ${t.round_num} 輪 · ${escapeHtml(strategyLabel)}</span>
               <span class="text-slate-400">懷疑自己是臥底：<strong class="text-white">${Math.round(t.decision.self_suspicion_score * 100)}%</strong></span>
             </div>
             <div class="text-base text-slate-100 leading-relaxed">${escapeHtml(t.decision.thinking_summary)}</div>
@@ -202,6 +208,7 @@ function renderReveal(rev) {
         indexAxis: "y",
         responsive: true,
         maintainAspectRatio: false,
+        animation: { duration: 250 },
         plugins: {
           legend: { display: false },
         },
@@ -375,8 +382,11 @@ function render() {
   }
 
   if (state.phase === "POST_GAME_GUESS_AI") {
-    els.guessAiWinnerBadge.textContent =
+    const winLabel =
       state.winner === "CIVILIAN_WIN" ? "本局勝負：平民陣營獲勝！" : "本局勝負：臥底陣營獲勝！";
+    els.guessAiWinnerBadge.textContent = state.win_reason
+      ? `${winLabel}（${state.win_reason}）`
+      : winLabel;
     els.guessAiVoteCounter.textContent = `${state.final_ai_guess_count} 人已送出`;
     if (els.guessAiSplitCounter) {
       els.guessAiSplitCounter.textContent = `場上真人玩家 ${state.final_player_ai_guess_count || 0} / ${state.human_player_count || 0} 人 ｜ 場外觀眾 ${state.final_spectator_ai_guess_count || 0} 人`;
