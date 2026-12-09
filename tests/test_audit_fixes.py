@@ -559,3 +559,103 @@ async def test_mock_provider_post_game_report_and_cli_port_detection() -> None:
     assert "$defs" not in inlined
     assert "$ref" not in str(inlined)
     assert inlined["properties"]["ai_highlights"]["items"]["type"] == "object"
+
+
+async def test_pk_single_target_vote_shortcut_and_vote_timeout_budget() -> None:
+    """驗證 2 人 PK 唯一對象直接投票（不耗 LLM），且 LLM 逾時時 AI 仍於倒數內完成合法投票。"""
+    from app.models.schemas import GamePhase
+
+    engine = GameEngine(
+        room_code="PKVT",
+        host_token="h",
+        projector_token="p",
+        config=RoomConfig(
+            total_players=4,
+            ai_count=4,
+            undercover_count=1,
+            camp_mode=CampMode.ALL_AI,
+            vote_timeout_sec=10,
+        ),
+        word_bank=[WordPair(id="w08", civilian="泡麵", undercover="拉麵")],
+        headless=True,
+        rng=random.Random(11),
+    )
+    await engine.start_game()
+    p_ids = list(engine.players.keys())
+    engine.phase = GamePhase.VOTING
+    engine.is_tie_break_vote = True
+    engine.tie_candidates = [p_ids[0], p_ids[1]]
+
+    llm_calls = 0
+
+    def _never_called(schema: Any, sys_p: str, usr_p: str, _idx: int) -> Any:
+        nonlocal llm_calls
+        llm_calls += 1
+        raise AssertionError("唯一合法投票對象不應呼叫 LLM")
+
+    agent = AIPlayerAgent(
+        player_provider_override=_CustomMockProvider(_never_called),
+        rng=random.Random(11),
+    )
+    decision = await agent.decide_vote(engine, engine.players[p_ids[0]])
+    assert decision.target_player_id == p_ids[1]
+    assert llm_calls == 0
+
+    # 測試非 headless 投票預算保護：LLM 卡死超過預算時，仍必須在截止前降級送出合法票
+    class _StallingProvider(BaseLLMProvider):
+        async def generate_structured(
+            self, system_prompt, user_prompt, schema, *, temperature=0.7, model_override=None
+        ):
+            await asyncio.sleep(60)
+            raise AssertionError("should have timed out")
+
+        async def generate_text(
+            self, system_prompt, user_prompt, *, temperature=0.7, model_override=None
+        ) -> str:
+            return ""
+
+    engine2 = GameEngine(
+        room_code="PKT2",
+        host_token="h",
+        projector_token="p",
+        config=RoomConfig(
+            total_players=4,
+            ai_count=4,
+            undercover_count=1,
+            camp_mode=CampMode.ALL_AI,
+            vote_timeout_sec=8,
+        ),
+        word_bank=[WordPair(id="w08", civilian="泡麵", undercover="拉麵")],
+        headless=True,
+        rng=random.Random(12),
+    )
+    await engine2.start_game()
+    stall_agent = AIPlayerAgent(
+        player_provider_override=_StallingProvider(),
+        rng=random.Random(12),
+    )
+    stall_agent.attach_to_engine(engine2, enable_lie_detector=False, enable_post_game_analyzer=False)
+    engine2.headless = False
+    engine2.phase = GamePhase.VOTING
+    engine2.is_tie_break_vote = False
+    engine2.current_votes.clear()
+    voter = next(iter(engine2.players.values()))
+    # 強制把隨機延遲縮短並設定短投票預算測試
+    stall_agent.rng.uniform = lambda a, b: 0.01  # type: ignore[method-assign]
+    engine2.config.vote_timeout_sec = 8  # vote_budget = max(5.0, 8 - 8) = 5.0 -> 縮短測試以 monkeypatch
+    orig_wait_for = asyncio.wait_for
+
+    async def _fast_wait_for(coro, timeout):
+        return await orig_wait_for(coro, timeout=0.05)
+
+    asyncio.wait_for = _fast_wait_for  # type: ignore[assignment]
+    try:
+        assert engine2.ai_vote_hook is not None
+        await engine2.ai_vote_hook(engine2, voter)
+    finally:
+        asyncio.wait_for = orig_wait_for  # type: ignore[assignment]
+        engine2.cleanup()
+
+    assert voter.id in engine2.current_votes
+    assert engine2.current_votes[voter.id] != voter.id
+

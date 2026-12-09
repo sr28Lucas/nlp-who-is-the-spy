@@ -320,6 +320,11 @@ class AIPlayerAgent:
         valid_ids = engine.get_valid_vote_targets(player.id)
         if not valid_ids:
             raise ValueError("沒有可投票對象")
+        if len(valid_ids) == 1:
+            return AIVoteDecision(
+                target_player_id=valid_ids[0],
+                vote_reason="平票 PK 唯一合法投票對象",
+            )
 
         valid_pairs = [(pid, engine.players[pid].nickname) for pid in valid_ids]
         provider, model = self._resolve_player_llm(engine.config)
@@ -531,24 +536,83 @@ class AIPlayerAgent:
                     await eng.set_ai_busy(None)
 
         async def _on_ai_vote(eng: GameEngine, player: PlayerInternal) -> None:
-            if not eng.headless:
-                await asyncio.sleep(self.rng.uniform(1.5, 4.0))
-            if eng.phase != GamePhase.VOTING or player.id in eng.current_votes:
+            try:
+                if not eng.headless:
+                    await asyncio.sleep(self.rng.uniform(1.5, 4.0))
+                if eng.phase != GamePhase.VOTING or player.id in eng.current_votes:
+                    return
+                if eng.headless:
+                    decision = await self.decide_vote(eng, player)
+                else:
+                    # 預留緩衝時間於投票倒數截止前必完成投票，避免雲端 LLM 逾時造成 0 票流局
+                    vote_budget = max(5.0, float(eng.config.vote_timeout_sec) - 8.0)
+                    try:
+                        decision = await asyncio.wait_for(
+                            self.decide_vote(eng, player),
+                            timeout=vote_budget,
+                        )
+                    except TimeoutError:
+                        valid_ids = eng.get_valid_vote_targets(player.id)
+                        if not valid_ids:
+                            return
+                        logger.warning(
+                            "AI %s 投票推論超過 %.1fs 預算，降級隨機合法候選人以避免逾時棄票",
+                            player.nickname,
+                            vote_budget,
+                        )
+                        decision = AIVoteDecision(
+                            target_player_id=self.rng.choice(valid_ids),
+                            vote_reason="投票推論逾時，依直覺投票",
+                        )
+                if eng.phase != GamePhase.VOTING or player.id in eng.current_votes:
+                    return
+                await eng.submit_vote(player.id, decision.target_player_id)
+            except asyncio.CancelledError:
                 return
-            decision = await self.decide_vote(eng, player)
-            if eng.phase != GamePhase.VOTING or player.id in eng.current_votes:
-                return
-            await eng.submit_vote(player.id, decision.target_player_id)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("AI %s 背景投票流程異常：%s", player.nickname, exc)
 
         async def _on_ai_guess_word(eng: GameEngine, player: PlayerInternal) -> None:
-            if not eng.headless:
-                await asyncio.sleep(self.rng.uniform(2.0, 4.0))
-            if eng.phase != GamePhase.GUESS_WORD or eng.guessing_player_id != player.id:
+            try:
+                if not eng.headless:
+                    await asyncio.sleep(self.rng.uniform(2.0, 4.0))
+                if eng.phase != GamePhase.GUESS_WORD or eng.guessing_player_id != player.id:
+                    return
+                if eng.headless:
+                    decision = await self.decide_guess_word(eng, player)
+                else:
+                    guess_budget = max(5.0, float(eng.config.guess_word_timeout_sec) - 5.0)
+                    try:
+                        decision = await asyncio.wait_for(
+                            self.decide_guess_word(eng, player),
+                            timeout=guess_budget,
+                        )
+                    except TimeoutError:
+                        logger.warning(
+                            "AI %s 翻盤猜詞超過 %.1fs 預算，沿用前輪推測詞彙",
+                            player.nickname,
+                            guess_budget,
+                        )
+                        fallback_word = player.word or ""
+                        for trace in reversed(eng.ai_traces):
+                            if (
+                                trace.player_id == player.id
+                                and trace.decision.suspected_civilian_word
+                                and trace.decision.suspected_civilian_word != "尚無法判斷"
+                            ):
+                                fallback_word = trace.decision.suspected_civilian_word
+                                break
+                        decision = AIGuessWordDecision(
+                            guessed_word=fallback_word,
+                            reason="猜詞推論逾時，沿用前輪推測之平民詞",
+                        )
+                if eng.phase != GamePhase.GUESS_WORD or eng.guessing_player_id != player.id:
+                    return
+                await eng.submit_guess_word(player.id, decision.guessed_word)
+            except asyncio.CancelledError:
                 return
-            decision = await self.decide_guess_word(eng, player)
-            if eng.phase != GamePhase.GUESS_WORD or eng.guessing_player_id != player.id:
-                return
-            await eng.submit_guess_word(player.id, decision.guessed_word)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("AI %s 翻盤猜詞流程異常：%s", player.nickname, exc)
 
         async def _fuzzy_matcher(guess: str, target: str) -> tuple[bool, str]:
             return await self.fuzzy_match_word(guess, target, config=engine.config)

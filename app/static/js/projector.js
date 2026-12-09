@@ -231,6 +231,11 @@ window.addEventListener("resize", () => {
   }
 });
 
+function formatScore(val) {
+  const num = Math.round(Number(val) * 10) / 10;
+  return Object.is(num, -0) ? "0" : String(num);
+}
+
 function renderLieDetail(rev, pid) {
   selectedLiePlayerId = pid;
   els.lieLightsRow.querySelectorAll(".lie-light-btn").forEach((btn) => {
@@ -271,10 +276,10 @@ function renderLieDetail(rev, pid) {
     <div class="rounded-xl bg-slate-900/90 border border-slate-800 p-2.5 space-y-1 text-xs">
       <div class="flex items-center justify-between gap-2">
         <span class="font-bold ${accentCls}">${label}</span>
-        <strong class="text-amber-300">${s.score} 分 (${escapeHtml(s.level)})</strong>
+        <strong class="text-amber-300">${formatScore(s.score)} 分 (${escapeHtml(s.level)})</strong>
       </div>
       <div class="text-[11px] text-slate-400">
-        矛盾 ${s.contradiction_score} / 漂移 ${s.drift_score}${s.cot_gap_score !== null && s.cot_gap_score !== undefined ? ` / 表裡落差 ${s.cot_gap_score}` : ""}
+        矛盾 ${formatScore(s.contradiction_score)} / 漂移 ${formatScore(s.drift_score)}${s.cot_gap_score !== null && s.cot_gap_score !== undefined ? ` / 表裡落差 ${formatScore(s.cot_gap_score)}` : ""}
       </div>
       <div class="text-slate-300 leading-relaxed">${escapeHtml(s.explanation)}</div>
     </div>`;
@@ -290,14 +295,15 @@ function renderLieDetail(rev, pid) {
         : "";
 
       if (p?.is_ai && g.speech_only && g.cot_audit) {
-        const delta = g.cot_audit.score - g.speech_only.score;
-        const deltaText = delta >= 0 ? `+${delta}` : `${delta}`;
+        const rawDelta = Math.round((Number(g.cot_audit.score) - Number(g.speech_only.score)) * 10) / 10;
+        const cleanDelta = Object.is(rawDelta, -0) ? 0 : rawDelta;
+        const deltaText = cleanDelta >= 0 ? `+${cleanDelta}` : `${cleanDelta}`;
         return `
           <div class="rounded-xl bg-slate-900/50 border border-slate-800/90 p-3 space-y-2">
             <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span class="font-black text-white">第 ${g.round_num} 輪${pkTag}</span>
               <span class="px-2 py-0.5 rounded-full bg-fuchsia-500/20 border border-fuchsia-400/40 text-fuchsia-200 font-bold">
-                純發言盲測 ${g.speech_only.score} 分 vs CoT 思考鏈審計 ${g.cot_audit.score} 分（${deltaText}）
+                純發言盲測 ${formatScore(g.speech_only.score)} 分 vs CoT 思考鏈審計 ${formatScore(g.cot_audit.score)} 分（${deltaText}）
               </span>
             </div>
             ${snippetHtml}
@@ -358,7 +364,7 @@ function renderLieLightsRow(rev) {
             ${label}
           </div>
           <div class="text-xs font-bold text-white truncate max-w-full">${escapeHtml(p.nickname)}</div>
-          <div class="text-[11px] text-slate-400">${peak ? `${peak.score} 分` : "無紀錄"}</div>
+          <div class="text-[11px] text-slate-400">${peak ? `${formatScore(peak.score)} 分` : "無紀錄"}</div>
         </button>`;
     })
     .join("");

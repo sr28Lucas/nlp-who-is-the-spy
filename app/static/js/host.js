@@ -455,6 +455,11 @@ const STRATEGY_LABELS = {
   active_deception: "積極說謊偽裝",
 };
 
+function formatScore(val) {
+  const num = Math.round(Number(val) * 10) / 10;
+  return Object.is(num, -0) ? "0" : String(num);
+}
+
 function badgeForLieLevel(level) {
   if (level === "HIGH") return "bg-rose-500/25 text-rose-300 border-rose-500/40";
   if (level === "MEDIUM") return "bg-amber-500/25 text-amber-300 border-amber-500/40";
@@ -553,7 +558,7 @@ function render() {
         const scoreBadges = spScores
           .map(
             (s) =>
-              `<span class="px-2 py-0.5 rounded-full border text-[11px] font-bold ${badgeForLieLevel(s.level)}">${s.mode === "cot_audit" ? "CoT" : "語意"} ${s.score}</span>`
+              `<span class="px-2 py-0.5 rounded-full border text-[11px] font-bold ${badgeForLieLevel(s.level)}">${s.mode === "cot_audit" ? "CoT" : "語意"} ${formatScore(s.score)}</span>`
           )
           .join(" ");
 
