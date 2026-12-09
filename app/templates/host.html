@@ -112,7 +112,7 @@
                 一鍵套用課堂 6 人 Demo 黃金設定
               </button>
               <p class="text-[11px] text-amber-200/90 text-center">
-                6 人、2 AI、1 臥底、保證 AI 臥底、積極度 65%
+                6 人、2 AI、1 臥底、保證 AI 臥底、積極說謊型（90%）
               </p>
             </div>
 
@@ -145,12 +145,41 @@
               </div>
             </div>
 
-            <div class="rounded-2xl bg-slate-950/80 border border-slate-800 p-3 space-y-1.5">
-              <div class="flex items-center justify-between">
-                <label class="text-slate-300 font-bold">AI 說謊積極度</label>
-                <span id="deceptionLabel" class="text-fuchsia-300 font-black">55% · 平衡偽裝型</span>
+            <div class="rounded-2xl bg-slate-950/80 border border-slate-800 p-3 space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <label class="text-slate-300 font-bold">AI 說謊策略檔位</label>
+                <span id="deceptionLabel" class="text-fuchsia-300 font-black">平衡偽裝型（55%）</span>
               </div>
-              <input id="cfgDeception" type="range" min="0" max="100" value="55" class="w-full accent-fuchsia-500" />
+              <input id="cfgDeception" type="hidden" value="55" />
+              <div id="deceptionButtons" class="grid grid-cols-3 gap-1.5" role="group" aria-label="AI 說謊策略檔位">
+                <button
+                  type="button"
+                  data-deception="20"
+                  class="deception-tier-btn py-2 px-2 rounded-xl border text-center transition disabled:opacity-40 disabled:cursor-not-allowed border-slate-700 bg-slate-900 text-slate-300 hover:border-sky-400/60"
+                >
+                  <div class="font-black text-xs">保守誠實</div>
+                  <div class="text-[10px] opacity-80">20%</div>
+                </button>
+                <button
+                  type="button"
+                  data-deception="55"
+                  class="deception-tier-btn py-2 px-2 rounded-xl border text-center transition disabled:opacity-40 disabled:cursor-not-allowed border-fuchsia-400 bg-fuchsia-500/20 text-fuchsia-200"
+                >
+                  <div class="font-black text-xs">平衡偽裝</div>
+                  <div class="text-[10px] opacity-80">55%</div>
+                </button>
+                <button
+                  type="button"
+                  data-deception="90"
+                  class="deception-tier-btn py-2 px-2 rounded-xl border text-center transition disabled:opacity-40 disabled:cursor-not-allowed border-slate-700 bg-slate-900 text-slate-300 hover:border-rose-400/60"
+                >
+                  <div class="font-black text-xs">積極說謊</div>
+                  <div class="text-[10px] opacity-80">90%</div>
+                </button>
+              </div>
+              <p id="deceptionHint" class="text-[11px] text-slate-400 leading-relaxed">
+                聽過 2 人以上且高度懷疑自己是臥底（≥ 0.60）才偽裝
+              </p>
             </div>
 
             <div>

@@ -52,12 +52,12 @@
       </div>
 
       <div>
-        <div class="flex items-center justify-between mb-1.5">
+        <div class="flex items-center justify-between gap-2 mb-1.5">
           <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider">你的暱稱（已預設同風格，可自行修改）</label>
           <button
             id="rerollNicknameBtn"
             type="button"
-            class="text-xs font-bold text-sky-300 hover:text-sky-200 px-2 py-0.5 rounded-lg bg-sky-500/15 border border-sky-400/30"
+            class="shrink-0 whitespace-nowrap text-xs font-bold text-sky-300 hover:text-sky-200 px-2.5 py-0.5 rounded-lg bg-sky-500/15 border border-sky-400/30"
           >
             換一個
           </button>
@@ -76,10 +76,10 @@
       <div>
         <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">加入模式</label>
         <div class="grid grid-cols-2 gap-2.5">
-          <button type="button" data-role="player" class="role-btn py-3 px-3 rounded-2xl border-2 border-sky-400 bg-sky-500/20 text-sky-200 font-bold text-sm transition">
+          <button type="button" data-role="player" class="role-btn py-3 px-2 rounded-2xl border-2 border-sky-400 bg-sky-500/20 text-sky-200 font-bold text-xs sm:text-sm whitespace-nowrap transition">
             我要參戰（玩家）
           </button>
-          <button type="button" data-role="spectator" class="role-btn py-3 px-3 rounded-2xl border-2 border-slate-700 bg-slate-950 text-slate-400 font-bold text-sm transition">
+          <button type="button" data-role="spectator" class="role-btn py-3 px-2 rounded-2xl border-2 border-slate-700 bg-slate-950 text-slate-400 font-bold text-xs sm:text-sm whitespace-nowrap transition">
             進入觀戰（觀眾）
           </button>
         </div>
@@ -148,8 +148,8 @@
     roleBtns.forEach((btn) => {
       const active = btn.dataset.role === role;
       btn.className = active
-        ? "role-btn py-3 px-3 rounded-2xl border-2 border-sky-400 bg-sky-500/20 text-sky-200 font-bold text-sm transition"
-        : "role-btn py-3 px-3 rounded-2xl border-2 border-slate-700 bg-slate-950 text-slate-400 font-bold text-sm transition";
+        ? "role-btn py-3 px-2 rounded-2xl border-2 border-sky-400 bg-sky-500/20 text-sky-200 font-bold text-xs sm:text-sm whitespace-nowrap transition"
+        : "role-btn py-3 px-2 rounded-2xl border-2 border-slate-700 bg-slate-950 text-slate-400 font-bold text-xs sm:text-sm whitespace-nowrap transition";
     });
   }
 

@@ -1,5 +1,6 @@
 """應用程式設定管理（透過 pydantic-settings 讀取 .env）。"""
 
+import sys
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -73,6 +74,28 @@ class Settings(BaseSettings):
         return "ollama" if self.offline_mode else self.analyzer_provider
 
 
+def detect_cli_port(argv: list[str] | None = None) -> int | None:
+    """偵測直接以 `uvicorn ... --port <N>` 啟動時傳入的埠號。"""
+    args = sys.argv[1:] if argv is None else argv
+    for idx, token in enumerate(args):
+        if token.startswith("--port="):
+            raw = token.split("=", 1)[1].strip()
+        elif token == "--port" and idx + 1 < len(args):
+            raw = args[idx + 1].strip()
+        else:
+            continue
+        try:
+            port = int(raw)
+        except ValueError:
+            continue
+        if 1 <= port <= 65535:
+            return port
+    return None
+
+
 @lru_cache
 def get_settings() -> Settings:
+    cli_port = detect_cli_port()
+    if cli_port is not None:
+        return Settings(app_port=cli_port)
     return Settings()

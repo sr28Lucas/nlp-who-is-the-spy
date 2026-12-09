@@ -32,6 +32,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from app.ai.agent import AIPlayerAgent, FuzzyMatchDecision
+from app.ai.analyzer import AIHighlight, PostGameReport
 from app.ai.lie_detector import CoTGapJudgeOutput, SpeechOnlyJudgeOutput
 from app.ai.llm_provider import BaseLLMProvider, LLMRouter
 from app.config import get_settings
@@ -130,6 +131,20 @@ class DryRunMockProvider(BaseLLMProvider):
             return CoTGapJudgeOutput(
                 cot_gap_score=round(gap, 1),
                 explanation="模擬思考鏈表裡落差評分",
+            )  # type: ignore[return-value]
+
+        if schema is PostGameReport:
+            return PostGameReport(
+                overview="模擬賽後復盤完成，雙方於發言與投票階段展開多輪攻防。",
+                mvp_nickname="阿傑",
+                mvp_reason="發言自然穩定且關鍵輪次表現亮眼。",
+                ai_highlights=[
+                    AIHighlight(
+                        player_id="p_1",
+                        nickname="阿傑",
+                        summary="模擬模式 AI 表現自然。",
+                    )
+                ],
             )  # type: ignore[return-value]
 
         raise ValueError(f"DryRunMockProvider 不支援 Schema：{schema}")

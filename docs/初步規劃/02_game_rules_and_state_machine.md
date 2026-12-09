@@ -43,28 +43,29 @@
 後端 `GameRoom` 物件透過嚴格的狀態枚舉 `GamePhase` 管理所有流程，任何非法狀態下的客戶端請求（例如在 `VOTING` 階段送出發言）都會被後端直接拒絕並回傳錯誤碼。
 
 ```mermaid
+%%{init: {'themeVariables': {'fontSize': '14px'}}}%%
 stateDiagram-v2
-    [*] --> LOBBY : "主持人建立房間"
-    LOBBY --> ASSIGNING : "主持人點擊開始 (人數達標)"
-    ASSIGNING --> SPEAKING : "完成發牌與隨機排序 (3秒後)"
+    [*] --> LOBBY : 建立房間
+    LOBBY --> ASSIGNING : 主持人開始
+    ASSIGNING --> SPEAKING : 發牌與排序
 
-    SPEAKING --> SPEAKING : "下一位存活玩家發言"
-    SPEAKING --> VOTING : "本輪全員發言完畢 (緩衝3秒)"
+    SPEAKING --> SPEAKING : 下一位發言
+    SPEAKING --> VOTING : 全員發言完畢
 
-    VOTING --> TIE_BREAKING : "最高票有 2 人以上平票 (首次)"
-    VOTING --> ROUND_RESULT : "唯一最高票產生 或 平票重投仍平票"
+    VOTING --> TIE_BREAKING : 首次平票
+    VOTING --> ROUND_RESULT : 計票結算
 
-    TIE_BREAKING --> VOTING : "平票候選人 PK 發言完畢 (限定投候選人)"
+    TIE_BREAKING --> VOTING : PK 完畢重投
 
-    ROUND_RESULT --> GUESS_WORD : "最後一位臥底出局 且 開啟翻盤功能"
-    ROUND_RESULT --> POST_GAME_GUESS_AI : "勝負已分 且 無須翻盤"
-    ROUND_RESULT --> SPEAKING : "勝負未分 (進入下一輪)"
+    ROUND_RESULT --> GUESS_WORD : 臥底出局猜詞
+    ROUND_RESULT --> POST_GAME_GUESS_AI : 勝負已分
+    ROUND_RESULT --> SPEAKING : 進下一輪
 
-    GUESS_WORD --> POST_GAME_GUESS_AI : "臥底完成猜詞或超時 (勝負確定)"
+    GUESS_WORD --> POST_GAME_GUESS_AI : 猜詞結束
 
-    POST_GAME_GUESS_AI --> ANALYSIS_REVEAL : "主持人結束猜 AI 投票並揭曉"
-    ANALYSIS_REVEAL --> LOBBY : "主持人點擊再開一局 (保留成員)"
-    ANALYSIS_REVEAL --> [*] : "關閉房間"
+    POST_GAME_GUESS_AI --> ANALYSIS_REVEAL : 揭曉結果
+    ANALYSIS_REVEAL --> LOBBY : 再開一局
+    ANALYSIS_REVEAL --> [*] : 關閉房間
 ```
 
 ### 各狀態轉換與防卡死機制

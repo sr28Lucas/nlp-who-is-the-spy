@@ -19,8 +19,8 @@ from app.ai.lie_detector import (
     SpeechOnlyJudgeOutput,
     ThinkingAuditDetector,
 )
-from app.ai.llm_provider import BaseLLMProvider, LLMProviderError
-from app.config import Settings
+from app.ai.llm_provider import BaseLLMProvider, LLMProviderError, _inline_json_schema_refs
+from app.config import Settings, detect_cli_port
 from app.core.game_engine import GameEngine, GameEngineError
 from app.core.validator import (
     char_bigram_jaccard,
@@ -43,7 +43,12 @@ from app.models.schemas import (
     SpeechRecord,
     WordPair,
 )
-from scripts.batch_sim import SampleEvalPoint, compute_binary_metrics, run_batch_simulation
+from scripts.batch_sim import (
+    DryRunMockProvider,
+    SampleEvalPoint,
+    compute_binary_metrics,
+    run_batch_simulation,
+)
 
 
 class _CustomMockProvider(BaseLLMProvider):
@@ -535,3 +540,22 @@ async def test_batch_sim_matched_pair_and_non_zero_best_threshold(tmp_path: Path
     lvl_low = [r["word_pair_id"] for r in rows if float(r["deception_level"]) == 0.2]
     lvl_high = [r["word_pair_id"] for r in rows if float(r["deception_level"]) == 0.9]
     assert lvl_low == lvl_high
+
+
+async def test_mock_provider_post_game_report_and_cli_port_detection() -> None:
+    mock = DryRunMockProvider(seed=7)
+    report = await mock.generate_structured("sys", "usr", PostGameReport)
+    assert isinstance(report, PostGameReport)
+    assert report.overview
+    assert report.mvp_nickname
+
+    assert detect_cli_port(["app.main:app", "--host", "0.0.0.0", "--port", "8080"]) == 8080
+    assert detect_cli_port(["app.main:app", "--port=9090"]) == 9090
+    assert detect_cli_port(["app.main:app", "--port", "not_a_number"]) is None
+    assert detect_cli_port(["app.main:app"]) is None
+
+    # 驗證 Ollama JSON Schema $defs/$ref 內聯展開（防 PostGameReport 400 Bad Request）
+    inlined = _inline_json_schema_refs(PostGameReport.model_json_schema())
+    assert "$defs" not in inlined
+    assert "$ref" not in str(inlined)
+    assert inlined["properties"]["ai_highlights"]["items"]["type"] == "object"

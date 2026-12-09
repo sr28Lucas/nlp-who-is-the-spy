@@ -38,6 +38,34 @@ _THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", flags=re.DOTALL)
 _CODE_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", flags=re.DOTALL)
 
 
+def _inline_json_schema_refs(schema: dict[str, Any]) -> dict[str, Any]:
+    """將 Pydantic JSON Schema 中的 $defs/$ref 展開內聯，避免 Ollama /api/chat 報 400 Bad Request。"""
+    defs = schema.get("$defs") or {}
+    if not defs:
+        return schema
+
+    def _resolve(node: Any) -> Any:
+        if isinstance(node, list):
+            return [_resolve(item) for item in node]
+        if not isinstance(node, dict):
+            return node
+        if "$ref" in node:
+            ref = str(node["$ref"])
+            prefix = "#/$defs/"
+            if ref.startswith(prefix):
+                target_name = ref[len(prefix) :]
+                if target_name in defs:
+                    merged = dict(defs[target_name])
+                    for k, v in node.items():
+                        if k != "$ref":
+                            merged[k] = v
+                    return _resolve(merged)
+        return {k: _resolve(v) for k, v in node.items() if k != "$defs"}
+
+    resolved = _resolve(schema)
+    return resolved if isinstance(resolved, dict) else schema
+
+
 def extract_json_payload(raw_text: str) -> str:
     """從可能夾帶 <think> 標籤或 Markdown 圍欄的模型輸出中擷取純 JSON 字串。"""
     cleaned = _THINK_BLOCK_RE.sub("", raw_text).strip()
@@ -329,25 +357,47 @@ class OllamaProvider(BaseLLMProvider):
         model_override: str | None = None,
     ) -> T:
         model = model_override or self.default_model
+        inlined_schema = _inline_json_schema_refs(schema.model_json_schema())
+        total_chars = len(system_prompt) + len(user_prompt)
+        # 長篇賽後復盤等輸入若超過 3500 字元，自動將 num_ctx 提升至 8192 避免 400 context length 超限
+        effective_ctx = max(self.num_ctx, 8192) if total_chars > 3500 else self.num_ctx
         payload = {
             "model": model,
             "stream": False,
             # 關閉 Qwen3/3.5 隱藏思考塊，直接把推理寫進 JSON 的 thinking_summary，加速 3~5 倍
             "think": False,
             "keep_alive": self.keep_alive,
-            "format": schema.model_json_schema(),
-            "options": {"temperature": temperature, "num_ctx": self.num_ctx},
+            "format": inlined_schema,
+            "options": {"temperature": temperature, "num_ctx": effective_ctx},
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
         }
         try:
-            raw_text = await self._post_chat(payload)
+            try:
+                raw_text = await self._post_chat(payload)
+            except httpx.HTTPStatusError as http_exc:
+                if http_exc.response is not None and http_exc.response.status_code == 400:
+                    err_body = http_exc.response.text or ""
+                    fallback_payload = dict(payload)
+                    fallback_opts = dict(payload["options"])
+                    if "context length" in err_body.lower():
+                        fallback_opts["num_ctx"] = max(effective_ctx * 2, 16384)
+                        fallback_payload["options"] = fallback_opts
+                    else:
+                        # 備援：若部分版本 Ollama 不接受特定 JSON Schema 語法，自動降級為標準 json 模式
+                        fallback_payload["format"] = "json"
+                    raw_text = await self._post_chat(fallback_payload)
+                else:
+                    raise
             json_str = extract_json_payload(raw_text)
             return schema.model_validate(json.loads(json_str))
         except Exception as exc:
-            raise LLMProviderError(f"Ollama ({model}) 結構化輸出失敗：{exc}") from exc
+            detail = ""
+            if isinstance(exc, httpx.HTTPStatusError) and exc.response is not None:
+                detail = f" ({exc.response.text[:200]})"
+            raise LLMProviderError(f"Ollama ({model}) 結構化輸出失敗：{exc}{detail}") from exc
 
     async def generate_text(
         self,

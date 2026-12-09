@@ -43,31 +43,34 @@
 系統核心分為五大模組，所有真人玩家與 AI 玩家共用同一套遊戲狀態機（Game Engine）與輸入事件介面，確保「AI 與真人對外表現完全一致」。
 
 ```mermaid
+%%{init: {'flowchart': {'padding': 20, 'nodeSpacing': 32, 'rankSpacing': 42, 'htmlLabels': true}}}%%
 graph TD
-    subgraph Clients["前端四端介面 (Browser / Mobile / Projector)"]
-        P["玩家手機端 (/player)"]
-        S["觀眾手機端 (/spectator)"]
-        H["主控台 (/host)"]
-        J["投影大螢幕 (/projector)"]
+    subgraph Clients["前端四端介面"]
+        direction LR
+        P["玩家手機端<br/>/player"]
+        S["觀眾手機端<br/>/spectator"]
+        H["主控台<br/>/host"]
+        J["投影大螢幕<br/>/projector"]
     end
 
-    subgraph Server["FastAPI 單體伺服器 (Uvicorn :8000)"]
-        WS["WebSocket Connection Manager"]
-        API["REST API 與 Jinja2 頁面路由"]
-        FSM["遊戲核心引擎 (Game Engine & FSM)"]
-        DB["SQLite 持久化層 (aiosqlite)"]
+    subgraph Server["FastAPI 單體伺服器 (:8000)"]
+        WS["WebSocket<br/>Connection Manager"]
+        API["REST API 與<br/>Jinja2 頁面路由"]
+        FSM["遊戲核心引擎<br/>Game Engine & FSM"]
+        DB["SQLite 持久化層<br/>aiosqlite"]
     end
 
     subgraph AI_Core["AI 代理與分析核心"]
-        AGENT["AI 玩家管線 (Belief / Plan / Speak / Humanize)"]
-        LD["說謊探測器 (LieDetectorInterface)"]
-        ANALYZER["賽後復盤分析器 (Post-Game Analyzer)"]
-        BATCH["無頭批次對戰腳本 (batch_sim.py)"]
+        AGENT["AI 玩家管線<br/>Belief / Plan / Speak"]
+        LD["說謊探測器<br/>LieDetectorInterface"]
+        ANALYZER["賽後復盤分析器<br/>Post-Game Analyzer"]
+        BATCH["無頭批次對戰<br/>batch_sim.py"]
     end
 
-    subgraph LLM_Backends["LLM 後端抽象層 (LLMProvider)"]
-        GEMINI["Google Gemini API (雲端主力)"]
-        OLLAMA["Ollama Local Server (離線備援)"]
+    subgraph LLM_Backends["LLM 後端抽象層"]
+        direction LR
+        GEMINI["Google Gemini API<br/>雲端主力"]
+        OLLAMA["Ollama Local<br/>離線備援"]
     end
 
     P <--> WS

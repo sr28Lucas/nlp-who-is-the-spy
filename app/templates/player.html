@@ -6,13 +6,13 @@
 {% block content %}
 <div class="max-w-md mx-auto h-full flex flex-col bg-slate-950" data-room-code="{{ room_code }}">
   <!-- 頂部狀態列 -->
-  <header class="shrink-0 px-4 py-3 bg-slate-900/95 border-b border-slate-800 flex items-center justify-between gap-2">
-    <div class="flex items-center gap-2 min-w-0">
+  <header class="shrink-0 px-3 sm:px-4 py-2.5 sm:py-3 bg-slate-900/95 border-b border-slate-800 flex items-center justify-between gap-2">
+    <div class="flex items-center gap-1.5 sm:gap-2 min-w-0">
       <span id="connDot" class="w-2.5 h-2.5 rounded-full bg-amber-400 shrink-0" title="連線狀態"></span>
-      <div class="truncate">
-        <div class="flex items-center gap-1.5">
-          <span class="font-black text-sky-300 tracking-wider">{{ room_code }}</span>
-          <span id="roundBadge" class="px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 text-xs font-bold">準備大廳</span>
+      <div class="min-w-0">
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <span class="font-black text-sky-300 tracking-wider text-sm sm:text-base">{{ room_code }}</span>
+          <span id="roundBadge" class="px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 text-[11px] sm:text-xs font-bold whitespace-nowrap">準備大廳</span>
         </div>
         <div id="myNicknameBar" class="text-xs text-slate-400 truncate">連線中...</div>
       </div>
@@ -22,11 +22,11 @@
     <button
       id="wordCardBtn"
       type="button"
-      class="shrink-0 px-3.5 py-1.5 rounded-2xl bg-gradient-to-r from-indigo-600/30 to-sky-600/30 border border-sky-400/40 text-right active:scale-95 transition"
+      class="shrink-0 px-2.5 sm:px-3.5 py-1.5 rounded-2xl bg-gradient-to-r from-indigo-600/30 to-sky-600/30 border border-sky-400/40 text-right active:scale-95 transition"
       title="點擊切換遮罩防偷看"
     >
-      <div class="text-[10px] text-sky-300 font-semibold leading-tight">我的詞彙（點擊遮罩）</div>
-      <div id="myWordText" class="text-base font-black text-white leading-tight mt-0.5">等待發牌</div>
+      <div class="text-[10px] text-sky-300 font-semibold leading-tight whitespace-nowrap">我的詞彙（點擊遮罩）</div>
+      <div id="myWordText" class="text-sm sm:text-base font-black text-white leading-tight mt-0.5">等待發牌</div>
     </button>
   </header>
 
@@ -109,7 +109,7 @@
           id="speechInput"
           type="text"
           maxlength="80"
-          placeholder="輸入你對詞彙的描述（不能直接說出詞彙）..."
+          placeholder="輸入描述（不可提到詞彙）..."
           class="flex-1 px-3.5 py-2.5 rounded-2xl bg-slate-950 border border-slate-700 focus:border-sky-400 focus:outline-none text-base text-white disabled:opacity-50"
         />
         <button

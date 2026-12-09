@@ -50,6 +50,8 @@ const els = {
   cfgSpeakTimeout: document.getElementById("cfgSpeakTimeout"),
   cfgDeception: document.getElementById("cfgDeception"),
   deceptionLabel: document.getElementById("deceptionLabel"),
+  deceptionHint: document.getElementById("deceptionHint"),
+  deceptionButtons: [...document.querySelectorAll(".deception-tier-btn")],
   cfgWordPair: document.getElementById("cfgWordPair"),
   cfgCustomCiv: document.getElementById("cfgCustomCiv"),
   cfgCustomSpy: document.getElementById("cfgCustomSpy"),
@@ -85,14 +87,52 @@ function showToast(msg, isError = false) {
   toastTimer = setTimeout(() => els.toastBar.classList.add("hidden"), 4000);
 }
 
-function updateDeceptionText(val) {
-  const pct = Number(val);
-  let tag = "平衡偽裝型";
-  if (pct <= 30) tag = "保守誠實型";
-  else if (pct > 70) tag = "積極說謊型";
-  els.deceptionLabel.textContent = `${pct}% · ${tag}`;
+const DECEPTION_TIERS = {
+  20: {
+    tag: "保守誠實型",
+    hint: "如實描述詞彙特徵或共同點，即使懷疑自己是臥底也絕不捏造假特徵",
+    activeCls: "border-sky-400 bg-sky-500/20 text-sky-200 shadow-sm shadow-sky-500/20",
+  },
+  55: {
+    tag: "平衡偽裝型",
+    hint: "聽過 2 人以上且高度懷疑自己是臥底（≥ 0.60）並猜出平民詞才偽裝",
+    activeCls: "border-fuchsia-400 bg-fuchsia-500/20 text-fuchsia-200 shadow-sm shadow-fuchsia-500/20",
+  },
+  90: {
+    tag: "積極說謊型",
+    hint: "察覺明確矛盾（≥ 0.45）並猜出平民詞即大膽偽裝誤導（現場 Demo 推薦）",
+    activeCls: "border-rose-400 bg-rose-500/20 text-rose-200 shadow-sm shadow-rose-500/20",
+  },
+};
+
+function snapDeceptionTier(pct) {
+  if (pct <= 30) return 20;
+  if (pct <= 70) return 55;
+  return 90;
 }
-els.cfgDeception.addEventListener("input", () => updateDeceptionText(els.cfgDeception.value));
+
+function updateDeceptionUI(val) {
+  const pct = Number(val);
+  const tierKey = snapDeceptionTier(pct);
+  const meta = DECEPTION_TIERS[tierKey];
+  els.cfgDeception.value = String(pct);
+  els.deceptionLabel.textContent = `${meta.tag}（${pct}%）`;
+  if (els.deceptionHint) els.deceptionHint.textContent = meta.hint;
+  els.deceptionButtons.forEach((btn) => {
+    const isSelected = Number(btn.dataset.deception) === tierKey;
+    btn.setAttribute("aria-pressed", String(isSelected));
+    btn.className = `deception-tier-btn py-2 px-2 rounded-xl border text-center transition disabled:opacity-40 disabled:cursor-not-allowed ${
+      isSelected
+        ? meta.activeCls
+        : "border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500"
+    }`;
+  });
+}
+
+els.deceptionButtons.forEach((btn) => {
+  btn.addEventListener("click", () => updateDeceptionUI(Number(btn.dataset.deception)));
+});
+updateDeceptionUI(Number(els.cfgDeception.value || 55));
 
 function syncConfigFormFromState(cfg) {
   if (!cfg) return;
@@ -103,8 +143,7 @@ function syncConfigFormFromState(cfg) {
   if (cfg.speak_timeout_sec != null) els.cfgSpeakTimeout.value = cfg.speak_timeout_sec;
   if (cfg.deception_level != null) {
     const pct = Math.round(Number(cfg.deception_level) * 100);
-    els.cfgDeception.value = pct;
-    updateDeceptionText(pct);
+    updateDeceptionUI(pct);
   }
   els.cfgCustomCiv.value = cfg.custom_civilian_word || "";
   els.cfgCustomSpy.value = cfg.custom_undercover_word || "";
@@ -262,8 +301,7 @@ els.applyDemoPresetBtn?.addEventListener("click", () => {
   els.cfgAiCount.value = 2;
   els.cfgUndercoverCount.value = 1;
   els.cfgCampMode.value = "guarantee_ai_undercover";
-  els.cfgDeception.value = 65;
-  updateDeceptionText(65);
+  updateDeceptionUI(90);
   els.cfgGuessWord.checked = true;
 
   const preferredPlayerModel = "gemini|gemini-3.5-flash-lite";
@@ -411,6 +449,12 @@ function renderContextualActions() {
   });
 }
 
+const STRATEGY_LABELS = {
+  honest_specific: "誠實具體描述",
+  safe_overlap: "安全共同特徵",
+  active_deception: "積極說謊偽裝",
+};
+
 function badgeForLieLevel(level) {
   if (level === "HIGH") return "bg-rose-500/25 text-rose-300 border-rose-500/40";
   if (level === "MEDIUM") return "bg-amber-500/25 text-amber-300 border-amber-500/40";
@@ -516,7 +560,7 @@ function render() {
         const traceBox = trace
           ? `<div class="mt-2 p-2.5 rounded-xl bg-fuchsia-950/50 border border-fuchsia-500/30 text-xs space-y-1">
               <div class="flex items-center justify-between text-fuchsia-300 font-bold">
-                <span>AI 內心獨白（策略：${escapeHtml(trace.decision.strategy)}）</span>
+                <span>AI 內心獨白（策略：${escapeHtml(STRATEGY_LABELS[trace.decision.strategy] || trace.decision.strategy)}）</span>
                 <span>懷疑自己是臥底：${Math.round(trace.decision.self_suspicion_score * 100)}%</span>
               </div>
               <div class="text-fuchsia-100/90">${escapeHtml(trace.decision.thinking_summary)}</div>

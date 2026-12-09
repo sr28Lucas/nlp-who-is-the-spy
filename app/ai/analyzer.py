@@ -200,7 +200,7 @@ class PostGameAnalyzer:
 
     async def analyze(self, engine: GameEngine) -> dict[str, Any]:
         transcript = self._build_compact_transcript(engine)
-        transcript_json = json.dumps(transcript, ensure_ascii=False)
+        transcript_json = json.dumps(transcript, ensure_ascii=False, separators=(",", ":"))
         system_prompt, user_prompt = build_post_game_analysis_prompts(transcript_json)
         try:
             report = await self.provider.generate_structured(

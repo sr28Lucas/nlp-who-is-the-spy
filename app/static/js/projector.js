@@ -178,47 +178,58 @@ function renderTuringChartPanel(rev) {
         : stats;
   const rates = activeGroup.player_suspicion_rates || [];
   if (typeof window.Chart !== "undefined" && rates.length) {
-    const ctx = document.getElementById("turingChart").getContext("2d");
-    if (turingChartInstance) turingChartInstance.destroy();
-    turingChartInstance = new window.Chart(ctx, {
-      type: "bar",
-      data: {
-        labels: rates.map((r) => `${r.nickname}${r.is_ai ? " (AI)" : ""}`),
-        datasets: [
-          {
-            label: "被懷疑是 AI 比例 (%)",
-            data: rates.map((r) => r.rate),
-            backgroundColor: rates.map((r) =>
-              r.is_ai ? "rgba(217, 70, 239, 0.8)" : "rgba(56, 189, 248, 0.55)"
-            ),
-            borderRadius: 8,
-          },
-        ],
-      },
-      options: {
-        indexAxis: "y",
-        responsive: true,
-        maintainAspectRatio: false,
-        animation: { duration: 250 },
-        plugins: {
-          legend: { display: false },
+    requestAnimationFrame(() => {
+      const canvas = document.getElementById("turingChart");
+      if (!canvas) return;
+      const ctx = canvas.getContext("2d");
+      if (turingChartInstance) turingChartInstance.destroy();
+      turingChartInstance = new window.Chart(ctx, {
+        type: "bar",
+        data: {
+          labels: rates.map((r) => `${r.nickname}${r.is_ai ? " (AI)" : ""}`),
+          datasets: [
+            {
+              label: "被懷疑是 AI 比例 (%)",
+              data: rates.map((r) => r.rate),
+              backgroundColor: rates.map((r) =>
+                r.is_ai ? "rgba(217, 70, 239, 0.8)" : "rgba(56, 189, 248, 0.55)"
+              ),
+              borderRadius: 8,
+            },
+          ],
         },
-        scales: {
-          x: {
-            min: 0,
-            max: 100,
-            ticks: { color: "#cbd5e1", callback: (v) => `${v}%` },
-            grid: { color: "rgba(148,163,184,0.15)" },
+        options: {
+          indexAxis: "y",
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: false,
+          plugins: {
+            legend: { display: false },
           },
-          y: {
-            ticks: { color: "#f8fafc", font: { size: 13, weight: "bold" } },
-            grid: { display: false },
+          scales: {
+            x: {
+              min: 0,
+              max: 100,
+              ticks: { color: "#cbd5e1", callback: (v) => `${v}%` },
+              grid: { color: "rgba(148,163,184,0.15)" },
+            },
+            y: {
+              ticks: { color: "#f8fafc", font: { size: 13, weight: "bold" } },
+              grid: { display: false },
+            },
           },
         },
-      },
+      });
     });
   }
 }
+
+window.addEventListener("resize", () => {
+  if (turingChartInstance) {
+    turingChartInstance.resize();
+    turingChartInstance.update("none");
+  }
+});
 
 function renderLieDetail(rev, pid) {
   selectedLiePlayerId = pid;
