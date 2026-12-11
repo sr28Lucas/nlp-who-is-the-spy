@@ -104,8 +104,11 @@ async def raw_json_call(provider: GeminiProvider, model: str, system: str, user:
 
 
 async def call_same_model(provider: GeminiProvider, model: str, system: str, user: str, schema) -> BaseModel:
-    """只用指定的模型，失敗就退避重試；不像 generate_structured 那樣改用別的模型。"""
-    delay = 5.0
+    """只用指定的模型，失敗就退避重試；不像 generate_structured 那樣改用別的模型。
+
+    免費額度每分鐘只有 15 次（gemini-3.5-flash-lite），超過會回 429，所以退避從 15 秒開始。
+    """
+    delay = 15.0
     for attempt in range(5):
         try:
             raw = await raw_json_call(provider, model, system, user, schema)
@@ -233,6 +236,26 @@ async def main_async(args: argparse.Namespace) -> None:
         print(f"自動標註：共 {len(rows)} 句，還要做 {len(todo)} 句", flush=True)
         await run_pool(todo, lambda r: label_one(provider, args.label_model, r, rng), path, args.concurrency)
 
+    if args.retry_failed:
+        # 重跑上次失敗（多半是 429 額度用完）的評審，整份檔案改寫
+        path = batch / "judge.jsonl"
+        old_rows = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
+        failed = {
+            (d["game_id"], d["player_id"], d["round_num"], d["speech"])
+            for d in old_rows
+            if d.get("a_failed") or d.get("a_blind_score") is None or d.get("b_failed")
+        }
+        todo = [r for r in rows if key_of(r) in failed]
+        print(f"重跑失敗的評審：{len(todo)} 句", flush=True)
+        tmp = batch / "judge_retry.jsonl"
+        tmp.unlink(missing_ok=True)
+        await run_pool(todo, lambda r: judge_one(provider, args.judge_model, r, prev_of[key_of(r)]), tmp, args.concurrency)
+        redone = {key_of(d): d for d in (json.loads(x) for x in tmp.read_text(encoding="utf-8").splitlines() if x.strip())}
+        merged = [redone.get((d["game_id"], d["player_id"], d["round_num"], d["speech"]), d) for d in old_rows]
+        path.write_text("".join(json.dumps(d, ensure_ascii=False) + "\n" for d in merged), encoding="utf-8")
+        tmp.unlink()
+        return
+
     if not args.skip_judge:
         path = batch / "judge.jsonl"
         done = done_keys(path)
@@ -251,6 +274,7 @@ def main() -> None:
     ap.add_argument("--skip-judge", action="store_true")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--concurrency", type=int, default=4, help="同時送出的 API 請求數")
+    ap.add_argument("--retry-failed", action="store_true", help="只重跑 judge.jsonl 裡失敗的評審")
     ap.add_argument(
         "--judge-test-only",
         action="store_true",

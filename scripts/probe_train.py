@@ -127,6 +127,47 @@ def judge_aurocs(folder: Path, rows: list[dict], y: np.ndarray) -> dict:
     return out
 
 
+def bootstrap_ci(y: np.ndarray, s: np.ndarray, rng: np.random.Generator, n: int = 2000) -> list[float]:
+    """AUROC 的 95% 信賴區間（重抽樣 2000 次）。"""
+    vals = []
+    for _ in range(n):
+        idx = rng.integers(0, len(y), len(y))
+        if 0 < y[idx].sum() < len(idx):
+            vals.append(roc_auc_score(y[idx], s[idx]))
+    return [float(np.percentile(vals, 2.5)), float(np.percentile(vals, 97.5))]
+
+
+def same_rows_comparison(
+    folder: Path, rows: list[dict], y: np.ndarray, probe_scores: np.ndarray, rng: np.random.Generator
+) -> dict:
+    """只用「每個方法都有分數」的句子，比較 probe 和評審 A（看詞、不看詞），附 95% 信賴區間。"""
+    path = folder / "judge.jsonl"
+    if not path.exists():
+        return {}
+    scores = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            d = json.loads(line)
+            scores[(d["game_id"], d["player_id"], d["round_num"], d["speech"])] = d
+    cols = ["a_score", "a_blind_score"]
+    keep = []
+    for i, r in enumerate(rows):
+        d = scores.get((r["game_id"], r["player_id"], r["round_num"], r["speech"]))
+        if d and not d.get("a_failed") and all(d.get(c) is not None for c in cols):
+            keep.append((i, d))
+    if not keep:
+        return {}
+    idx = np.array([i for i, _ in keep])
+    yk = y[idx]
+    methods = {"probe": probe_scores[idx]}
+    for c in cols:
+        methods[JUDGE_COLUMNS[c]] = np.array([d[c] for _, d in keep], dtype=float)
+    out = {"n": len(idx), "lies": int(yk.sum())}
+    for name, sc in methods.items():
+        out[name] = {"auroc": auroc(yk, sc), "ci95": bootstrap_ci(yk, sc, rng)}
+    return out
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="訓練並評估 hidden-state probe")
     ap.add_argument("--batch1", required=True, help="第 1 批（instructed）資料夾")
@@ -190,6 +231,9 @@ def main() -> None:
     result["batch1"]["shuffled_label_auroc_sd"] = float(np.std(shuffled)) if shuffled else None
     test_rows = [r for r, t in zip(rows1, is_train) if not t]
     result["batch1"]["judges"] = judge_aurocs(Path(args.batch1), test_rows, y1[~is_train])
+    result["batch1"]["same_rows"] = same_rows_comparison(
+        Path(args.batch1), test_rows, y1[~is_train], s_test, rng
+    )
 
     # 4) 第 2 批：AI 自己決定要不要偽裝，標準答案來自自動標註
     if args.batch2 and args.labels2:

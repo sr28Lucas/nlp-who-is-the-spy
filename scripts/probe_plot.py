@@ -63,22 +63,39 @@ def plot_layers(results: dict[str, dict], out: Path) -> None:
 
 def plot_methods(res: dict, batch: str, out: Path, name: str, suffix: str = "") -> None:
     part = res.get(batch) or {}
-    bars = [(k, v["auroc"]) for k, v in (part.get("judges") or {}).items() if v.get("auroc") is not None]
-    probe_auc = part.get("test_auroc", part.get("auroc"))
-    if probe_auc is not None:
-        bars.append(("probe（內部訊號）", probe_auc))
+    same = part.get("same_rows") or {}
+    bars: list[tuple[str, float, list[float] | None]] = []
+    if same:
+        # 同一批句子上的比較，附 95% 信賴區間
+        for key, label in [("A（看詞）", "A（看詞）"), ("A（不看詞）", "A（不看詞）"), ("probe", "probe（內部訊號）")]:
+            if key in same and same[key]["auroc"] is not None:
+                bars.append((label, same[key]["auroc"], same[key].get("ci95")))
+    else:
+        bars = [(k, v["auroc"], None) for k, v in (part.get("judges") or {}).items() if v.get("auroc") is not None]
+        probe_auc = part.get("test_auroc", part.get("auroc"))
+        if probe_auc is not None:
+            bars.append(("probe（內部訊號）", probe_auc, None))
     if part.get("shuffled_label_auroc") is not None:
-        bars.append(("對照：打亂標籤", part["shuffled_label_auroc"]))
+        sd = part.get("shuffled_label_auroc_sd") or 0.0
+        m = part["shuffled_label_auroc"]
+        bars.append(("對照：打亂標籤", m, [m - 1.96 * sd, m + 1.96 * sd]))
     if not bars:
         return
     fig, ax = plt.subplots(figsize=(7, 4), dpi=200)
-    colors = [ACCENT if lab.startswith("probe") else MUTED for lab, _ in bars]
-    ax.bar([b[0] for b in bars], [b[1] for b in bars], color=colors, width=0.6)
-    for i, (_, v) in enumerate(bars):
-        ax.text(i, v + 0.01, f"{v:.2f}", ha="center", va="bottom", color=INK, fontsize=10)
+    xs = range(len(bars))
+    colors = [ACCENT if b[0].startswith("probe") else MUTED for b in bars]
+    ax.bar(xs, [b[1] for b in bars], color=colors, width=0.6)
+    for i, (_, v, ci) in enumerate(bars):
+        if ci:
+            ax.errorbar(i, v, yerr=[[v - ci[0]], [ci[1] - v]], color=INK, capsize=4, lw=1)
+        top = ci[1] if ci else v
+        ax.text(i, min(top, 1.0) + 0.02, f"{v:.2f}", ha="center", va="bottom", color=INK, fontsize=10)
     style(ax)
+    ax.set_ylim(0, 1.12)  # 長條圖從 0 開始，避免誇大差距
+    ax.set_xticks(list(xs), [b[0] for b in bars])
     ax.set_ylabel("AUROC（測試詞組）")
-    ax.set_title(name, loc="left", color=INK)
+    n = same.get("n") or part.get("n_test")
+    ax.set_title(name + (f"（{n} 句，誤差線 = 95% 信賴區間）" if n else ""), loc="left", color=INK, fontsize=11)
     fig.tight_layout()
     fig.savefig(out / f"methods_{batch}{suffix}.png")
     plt.close(fig)

@@ -41,3 +41,8 @@ tools/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# probe 實驗：hidden states 約 170 MB，不放進 repo（另存在本機）
+data/probe/*/hidden/
+data/probe/*/hidden_reread/
+data/probe/*/probe_weights.npz
