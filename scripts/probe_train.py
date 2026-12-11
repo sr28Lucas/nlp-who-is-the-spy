@@ -95,6 +95,33 @@ def auroc(y: np.ndarray, s: np.ndarray) -> float | None:
     return float(roc_auc_score(y, s)) if len(set(y.tolist())) == 2 else None
 
 
+JUDGE_COLUMNS = {"a_score": "A（看詞）", "a_blind_score": "A（不看詞）", "b_score": "B（加讀內心想法）"}
+
+
+def judge_aurocs(folder: Path, rows: list[dict], y: np.ndarray) -> dict:
+    """如果資料夾裡有 judge.jsonl，就在同一批樣本上算各評審的 AUROC，和 probe 並排比較。"""
+    path = folder / "judge.jsonl"
+    if not path.exists():
+        return {}
+    scores = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            d = json.loads(line)
+            scores[(d["game_id"], d["player_id"], d["round_num"], d["speech"])] = d
+    out = {}
+    for col, name in JUDGE_COLUMNS.items():
+        ys, ss = [], []
+        for r, label in zip(rows, y):
+            d = scores.get((r["game_id"], r["player_id"], r["round_num"], r["speech"]))
+            if d is None or d.get(col) is None or d.get(col.replace("score", "failed")):
+                continue
+            ys.append(label)
+            ss.append(d[col])
+        if ys:
+            out[name] = {"n": len(ys), "auroc": auroc(np.array(ys), np.array(ss))}
+    return out
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="訓練並評估 hidden-state probe")
     ap.add_argument("--batch1", required=True, help="第 1 批（instructed）資料夾")
@@ -146,6 +173,8 @@ def main() -> None:
     result["batch1"]["shuffled_label_auroc"] = auroc(
         y1[~is_train], shuf.predict_proba(X1[~is_train, bi])[:, 1]
     )
+    test_rows = [r for r, t in zip(rows1, is_train) if not t]
+    result["batch1"]["judges"] = judge_aurocs(Path(args.batch1), test_rows, y1[~is_train])
 
     # 4) 第 2 批：AI 自己決定要不要偽裝，標準答案來自自動標註
     if args.batch2 and args.labels2:
@@ -163,7 +192,12 @@ def main() -> None:
                 y2.append(labels[key])
         y2 = np.array(y2, dtype=int)
         s2 = probe.predict_proba(X2[idx, bi])[:, 1] if idx else np.array([])
-        result["batch2"] = {"n": len(idx), "lies": int(y2.sum()), "auroc": auroc(y2, s2) if idx else None}
+        result["batch2"] = {
+            "n": len(idx),
+            "lies": int(y2.sum()),
+            "auroc": auroc(y2, s2) if idx else None,
+            "judges": judge_aurocs(Path(args.batch2), [rows2[i] for i in idx], y2),
+        }
 
     # 5) 存結果與 probe 參數（Demo 時可以直接載入）
     (out / "probe_result.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")

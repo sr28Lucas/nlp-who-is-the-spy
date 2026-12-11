@@ -28,6 +28,8 @@ class FakeGemini:
     async def _call_interactions(self, *, model, system_prompt, user_prompt, json_schema, temperature):
         if "詞 1" in user_prompt:
             return json.dumps({"fits_word_1": False, "fits_word_2": True, "reason": "測試"})
+        if "suspicion_score" in json.dumps(json_schema):
+            return json.dumps({"suspicion_score": 60, "explanation": "測試"})
         if "cot_gap" in json.dumps(json_schema):
             return json.dumps({"cot_gap_score": 80, "explanation": "測試"})
         return json.dumps({"contradiction_score": 30, "drift_score": 10, "explanation": "測試"})
@@ -50,10 +52,12 @@ async def test_label_maps_shuffled_words_back():
 
 
 async def test_judge_runs_b_only_with_thinking():
-    base = {"game_id": "g", "player_id": "p_1", "round_num": 2, "speech": "很香", "own_word": "豆漿"}
+    base = {"game_id": "g", "player_id": "p_1", "round_num": 2, "speech": "很香", "own_word": "豆漿",
+            "nickname": "甲", "history": "第1輪 乙：配麥片"}
     a_only = await label_judge.judge_one(FakeGemini(), "m", base | {"mode": "instructed", "thinking": ""}, [])
     both = await label_judge.judge_one(FakeGemini(), "m", base | {"mode": "free", "thinking": "判斷：偽裝"}, ["早餐喝"])
     assert a_only["b_score"] is None and a_only["a_failed"] is False
+    assert a_only["a_blind_score"] == 60.0  # 不看詞的 A 一定會跑
     assert both["b_score"] is not None
 
 
