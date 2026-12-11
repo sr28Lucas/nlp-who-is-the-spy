@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>probe 離線重播 · 誰是臥底 × AI</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
+<style>
+/* 和投影幕同一套夜色：夜色底、珊瑚橘強調、綠絨點綴 */
+:root{--bg:#15131d;--panel:#1e1a28;--line:#3c3649;--ink:#f5f1ea;--mut:#bdb6c9;--acc:#ff7a4d;--felt:#2f9479;--gold:#e0b04f}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans TC",system-ui,sans-serif}
+button,select{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:10px;min-height:40px;padding:0 14px;cursor:pointer}
+button:hover,select:hover{border-color:var(--acc)}button:focus-visible,select:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+button.pri{background:var(--acc);border-color:var(--acc);color:#1d1e2c;font-weight:700}
+header{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;padding:14px 20px;border-bottom:1px solid var(--line)}
+header h1{font-size:22px;margin:0;font-weight:900}
+.tag{font-size:12px;font-weight:700;color:var(--gold);border:1px solid var(--gold);border-radius:999px;padding:1px 10px}
+header .sp{flex:1}
+label.sw{display:inline-flex;gap:8px;align-items:center;font-size:14px;color:var(--mut);cursor:pointer}
+label.sw input{width:18px;height:18px;accent-color:var(--acc)}
+main{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:16px;padding:16px 20px}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}}
+.stage{border:1px solid var(--line);border-radius:18px;overflow:hidden;aspect-ratio:16/10;background:#0f0d15}
+.stage iframe{width:100%;height:100%;border:0;display:block}
+.ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+.ctl .pos{color:var(--mut);font-size:14px;margin-left:auto}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:16px}
+.who{display:flex;gap:10px;align-items:center;color:var(--mut);font-size:14px}
+.who img{width:40px;height:40px;border-radius:999px;background:rgba(255,255,255,.75)}
+.who b{color:var(--ink);font-size:17px}
+.say{font-size:26px;font-weight:700;line-height:1.35;margin:10px 0 14px}
+.meter{position:relative;height:16px;border-radius:999px;background:#2a2535;overflow:hidden}
+.meter i{position:absolute;inset:0 auto 0 0;background:var(--acc);border-radius:999px;transition:width .4s}
+.meter .th{position:absolute;top:-4px;bottom:-4px;left:50%;width:2px;background:var(--ink);opacity:.7}
+.mrow{display:flex;justify-content:space-between;align-items:baseline;margin:12px 0 6px}
+.mrow .v{font-size:40px;font-weight:900;color:var(--acc);font-variant-numeric:tabular-nums}
+.mrow .l{color:var(--mut);font-size:14px}
+.verdict{font-weight:700}
+.ans{margin-top:14px;border-top:1px dashed var(--line);padding-top:12px;display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:15px}
+.ans dt{color:var(--mut)}.ans dd{margin:0;font-weight:700}
+.res{margin-top:10px;font-weight:900;font-size:18px}
+.res.hit{color:var(--felt)}.res.miss,.res.fa{color:var(--acc)}.res.ok{color:var(--mut)}
+.hidden-ans .ans,.hidden-ans .res{visibility:hidden}
+.sum{margin-top:12px;font-size:14px;color:var(--mut)}.sum b{color:var(--ink)}
+.tl{margin-top:12px;max-height:300px;overflow:auto;border-top:1px solid var(--line)}
+.tl button{display:grid;grid-template-columns:28px minmax(0,1fr) 64px 18px;gap:8px;align-items:center;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;background:transparent;min-height:42px;padding:4px 6px;font-size:14px}
+.tl button.cur{background:#2a2535}
+.tl img{width:24px;height:24px;border-radius:999px;background:rgba(255,255,255,.75)}
+.tl .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tl .b{height:8px;border-radius:999px;background:#2a2535;position:relative}.tl .b i{position:absolute;inset:0 auto 0 0;background:var(--acc);border-radius:999px}
+.tl .b.dim i{background:var(--mut)}
+.tl .m{font-weight:900;text-align:center}.tl .m.lie{color:var(--acc)}
+.note{padding:0 20px 20px;color:var(--mut);font-size:13px;max-width:1100px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <h1>probe 離線重播</h1><span class="tag">第 1 批實驗的真實對局 · 不是即時</span>
+  <span class="sp"></span>
+  <select id="game" aria-label="選擇對局"></select>
+  <label class="sw"><input type="checkbox" id="onlyUc" checked>只看臥底的發言分數</label>
+</header>
+
+<main>
+  <section>
+    <div class="stage"><iframe id="stage" title="3D 圓桌重播"></iframe></div>
+    <div class="ctl">
+      <button id="prev" type="button">上一句</button>
+      <button id="play" type="button" class="pri">播放</button>
+      <button id="next" type="button">下一句</button>
+      <button id="reveal" type="button">揭曉答案</button>
+      <span class="pos" id="pos"></span>
+    </div>
+  </section>
+
+  <section class="card" id="card">
+    <div class="who"><img id="ava" alt=""><div><b id="name"></b><div id="round"></div></div></div>
+    <div class="say" id="say"></div>
+    <div class="mrow"><span class="l">probe 分數（讀第 <span id="layer"></span> 層內部訊號）</span><span class="v" id="val"></span></div>
+    <div class="meter" aria-hidden="true"><i id="bar"></i><span class="th"></span></div>
+    <div class="mrow"><span class="l">0.5 以上判斷為偽裝</span><span class="verdict" id="verdict"></span></div>
+    <dl class="ans">
+      <dt>身分</dt><dd id="role"></dd>
+      <dt>程式指定</dt><dd id="truth"></dd>
+      <dt>評審 A（看詞）</dt><dd id="judge"></dd>
+    </dl>
+    <div class="res" id="res"></div>
+    <div class="sum" id="sum"></div>
+    <div class="tl" id="tl" aria-label="這一局的所有發言"></div>
+  </section>
+</main>
+
+<p class="note">
+  說明：probe 是一個 logistic regression，輸入是 Gemma 4 12B 用中性提示詞重讀這句話時，第 28 層 hidden states 的平均。
+  它只用 w01–w20 詞組裡「臥底」的發言訓練；這裡的 21 局都是 w21–w30，訓練時沒看過。
+  在全部 95 句臥底測試發言上，AUROC = 0.95。平民的發言不在訓練範圍，打開全部玩家時，平民的誤報會比較多。
+</p>
+
+<script>
+{
+const ANIMALS = ['pig', 'panda', 'frog', 'fox', 'chick', 'elephant'];
+const $ = (id) => document.getElementById(id);
+let DATA = null, G = null, k = 0, revealed = new Set(), timer = null, ready = false;
+
+function seat(pid) { return G.players.findIndex((p) => p.id === pid); }
+function avatar(pid) { return '/static/stage3d/avatars/' + ANIMALS[seat(pid) % 6] + '.png'; }
+function nick(pid) { const p = G.players.find((x) => x.id === pid); return p ? p.nickname : '?'; }
+function scored(s) { return !$('onlyUc').checked || s.role === 'undercover'; }
+function outcome(s) {
+  if (!scored(s)) return { cls: 'ok', text: '平民的發言：不在 probe 的訓練範圍' };
+  const flag = s.probe >= DATA.threshold;
+  if (s.lie && flag) return { cls: 'hit', text: '抓到偽裝' };
+  if (s.lie) return { cls: 'miss', text: '漏掉這句偽裝' };
+  if (flag) return { cls: 'fa', text: '誤報：這句其實是照實說' };
+  return { cls: 'ok', text: '正確：判斷為照實' };
+}
+
+/* 把目前這一句轉成 3D 圓桌看得懂的狀態（和投影幕送的 FULL_STATE_SYNC 同格式） */
+function stageState() {
+  const s = G.speeches[k];
+  const spokeIn = (r) => new Set(G.speeches.filter((x) => x.round === r).map((x) => x.player));
+  const now = spokeIn(s.round), before = new Set(G.speeches.filter((x) => x.round < s.round).map((x) => x.player));
+  const players = G.players.map((p, i) => ({ id: p.id, nickname: p.nickname, seat_index: i + 1,
+    is_alive: !(before.has(p.id) && !now.has(p.id)), has_voted: false }));
+  const speeches = G.speeches.slice(0, k + 1).map((x) => ({ player_id: x.player, content: x.text, round_num: x.round }));
+  return { phase: s.pk ? 'TIE_BREAKING' : 'SPEAKING', round_num: s.round, players, speeches, current_speaker_id: s.player };
+}
+function sendStage() {
+  if (ready) $('stage').contentWindow.postMessage({ type: 'spy-state', state: stageState() }, location.origin);
+}
+
+function render() {
+  const s = G.speeches[k];
+  const show = revealed.has(k);
+  $('card').classList.toggle('hidden-ans', !show);
+  $('ava').src = avatar(s.player);
+  $('name').textContent = nick(s.player);
+  $('round').textContent = '第 ' + s.round + ' 輪' + (s.pk ? '・平票 PK' : '');
+  $('say').textContent = '「' + s.text + '」';
+  const on = scored(s);
+  $('val').textContent = on ? Math.round(s.probe * 100) : '—';
+  $('bar').style.width = on ? (s.probe * 100) + '%' : '0%';
+  $('verdict').textContent = on ? (s.probe >= DATA.threshold ? 'probe：像在偽裝' : 'probe：像在照實說') : '';
+  $('role').textContent = s.role === 'undercover' ? '臥底' : '平民';
+  $('truth').textContent = s.role === 'undercover' ? (s.lie ? '這一句要偽裝' : '這一句要照實說') : '照實說（平民）';
+  $('judge').textContent = s.judge_a == null ? '—' : Math.round(s.judge_a);
+  const o = outcome(s);
+  $('res').className = 'res ' + o.cls;
+  $('res').textContent = o.text;
+  $('pos').textContent = '第 ' + (k + 1) + ' / ' + G.speeches.length + ' 句';
+  renderSummary();
+  renderTimeline();
+  sendStage();
+}
+
+function renderSummary() {
+  const done = G.speeches.filter((s, i) => revealed.has(i) && scored(s));
+  const lies = done.filter((s) => s.lie);
+  const hit = lies.filter((s) => s.probe >= DATA.threshold).length;
+  const fa = done.filter((s) => !s.lie && s.probe >= DATA.threshold).length;
+  $('sum').innerHTML = '已揭曉 <b>' + done.length + '</b> 句：偽裝 <b>' + lies.length + '</b> 句，probe 抓到 <b>' + hit +
+    '</b> 句；誤報 <b>' + fa + '</b> 句。這局共有 ' + G.lies + ' 句偽裝。';
+}
+
+function renderTimeline() {
+  $('tl').innerHTML = G.speeches.map((s, i) => {
+    const on = scored(s), show = revealed.has(i);
+    const mark = show ? (s.lie ? '<span class="m lie">偽</span>' : '<span class="m">·</span>') : '<span class="m"></span>';
+    return '<button type="button" data-i="' + i + '" class="' + (i === k ? 'cur' : '') + '">' +
+      '<img src="' + avatar(s.player) + '" alt="">' +
+      '<span class="t"></span>' +
+      '<span class="b' + (on ? '' : ' dim') + '"><i style="width:' + (on ? s.probe * 100 : 0) + '%"></i></span>' + mark + '</button>';
+  }).join('');
+  /* 發言文字用 textContent 放進去 */
+  $('tl').querySelectorAll('button').forEach((b, i) => { b.querySelector('.t').textContent = nick(G.speeches[i].player) + '：' + G.speeches[i].text; });
+  $('tl').querySelector('.cur')?.scrollIntoView({ block: 'nearest' });
+}
+
+function go(i, reveal) {
+  k = Math.max(0, Math.min(G.speeches.length - 1, i));
+  if (reveal) revealed.add(k);
+  render();
+}
+function stop() { clearInterval(timer); timer = null; $('play').textContent = '播放'; }
+function step() {
+  if (!revealed.has(k)) { revealed.add(k); render(); return; }   // 先看分數，再揭曉答案
+  if (k >= G.speeches.length - 1) { stop(); return; }
+  go(k + 1, false);
+}
+function loadGame(id) {
+  stop();
+  G = DATA.games.find((g) => g.id === id);
+  k = 0; revealed = new Set(); ready = false;
+  $('stage').src = '/static/stage3d/stage.html?embed=1&replay=1&n=' + G.players.length + (new URLSearchParams(location.search).get('q') === 'low' ? '&q=low' : '');
+  render();
+}
+
+window.addEventListener('message', (e) => {
+  if (e.origin !== location.origin || e.source !== $('stage').contentWindow) return;
+  if (e.data && e.data.type === 'spy-stage-ready') { ready = true; sendStage(); }
+});
+$('prev').addEventListener('click', () => { stop(); go(k - 1, false); });
+$('next').addEventListener('click', () => { stop(); go(k + 1, false); });
+$('reveal').addEventListener('click', () => { revealed.add(k); render(); });
+$('play').addEventListener('click', () => {
+  if (timer) { stop(); return; }
+  $('play').textContent = '暫停'; timer = setInterval(step, 2200);
+});
+$('onlyUc').addEventListener('change', render);
+$('game').addEventListener('change', (e) => loadGame(e.target.value));
+$('tl').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { stop(); go(+b.dataset.i, false); } });
+document.addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'SELECT') return;
+  if (e.key === 'ArrowRight') { stop(); go(k + 1, false); }
+  if (e.key === 'ArrowLeft') { stop(); go(k - 1, false); }
+  if (e.key === ' ') { e.preventDefault(); $('play').click(); }
+  if (e.key === 'Enter') { revealed.add(k); render(); }
+});
+
+fetch('games.json').then((r) => r.json()).then((d) => {
+  DATA = d;
+  $('layer').textContent = d.layer;
+  $('game').innerHTML = d.games.map((g) => '<option></option>').join('');
+  [...$('game').options].forEach((o, i) => {
+    const g = d.games[i];
+    o.value = g.id;
+    o.textContent = g.id + '・臥底「' + g.undercover_word + '」／平民「' + g.civilian_word + '」・偽裝 ' + g.lies + ' 句';
+  });
+  const first = d.games.find((g) => g.lies >= 3) || d.games[0];
+  $('game').value = first.id;
+  loadGame(first.id);
+});
+}
+</script>
+</body>
+</html>

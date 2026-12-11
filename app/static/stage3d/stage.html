@@ -495,7 +495,8 @@ function startEmbed() {
       hold = { seat: seatOf(S, last.player_id), text: last.content, round: last.round_num };
       seen = sp.length;
       clearTimeout(holdTimer);
-      holdTimer = setTimeout(() => { hold = null; draw(); }, 3500);
+      /* 重播模式（?replay）：發言泡泡一直留著，等下一句才換 */
+      if (!QS.has('replay')) holdTimer = setTimeout(() => { hold = null; draw(); }, 3500);
     }
     draw();
   });
