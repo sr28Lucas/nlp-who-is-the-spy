@@ -91,7 +91,7 @@ function render() {
       ? `<div class="text-xs font-semibold text-amber-200">${escapeHtml(rev.win_reason)}</div>`
       : "";
     els.revealSection.innerHTML = `
-      <div class="rounded-2xl bg-gradient-to-br from-fuchsia-500/20 to-sky-500/20 border border-fuchsia-400/50 p-4 text-center space-y-1">
+      <div class="rounded-2xl bg-sky-500/10 border border-sky-400/50 p-4 text-center space-y-1">
         <div class="text-xs font-bold text-sky-300">${rev.winner === "CIVILIAN_WIN" ? "平民獲勝" : "臥底獲勝"}</div>
         ${reasonLine}
         <div class="text-sm font-bold text-white">平民詞「${escapeHtml(rev.word_pair?.civilian)}」 vs 臥底詞「${escapeHtml(rev.word_pair?.undercover)}」</div>

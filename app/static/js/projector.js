@@ -61,7 +61,73 @@ const els = {
   turingRateBadge: document.getElementById("turingRateBadge"),
   lieLightsRow: document.getElementById("lieLightsRow"),
   lieDetailBox: document.getElementById("lieDetailBox"),
+  revealStepper: document.getElementById("revealStepper"),
+  revealPrevBtn: document.getElementById("revealPrevBtn"),
+  revealNextBtn: document.getElementById("revealNextBtn"),
+  revealCounter: document.getElementById("revealCounter"),
 };
+
+const isDay = document.documentElement.dataset.theme === "day";
+
+// ---------- 揭曉頁分 5 步 ----------
+const REVEAL_STEPS = ["誰贏了", "真實身分", "全班猜 AI", "AI 的想法", "測謊分數"];
+let revealStep = 0;
+// 主控台和投影幕在同一個瀏覽器時，用 BroadcastChannel 讓主控台也能按「下一步」
+const revealChannel = "BroadcastChannel" in window ? new BroadcastChannel(`spy-reveal-${roomCode}`) : null;
+
+function announceRevealStep() {
+  revealChannel?.postMessage({ type: "step", step: revealStep, total: REVEAL_STEPS.length, title: REVEAL_STEPS[revealStep] });
+}
+
+function showRevealStep(i) {
+  const prev = revealStep;
+  revealStep = Math.max(0, Math.min(REVEAL_STEPS.length - 1, i));
+  document.querySelectorAll("[data-reveal-step]").forEach((el) => {
+    el.classList.toggle("hidden", Number(el.dataset.revealStep) !== revealStep);
+  });
+  els.revealStepper.innerHTML = REVEAL_STEPS.map(
+    (t, j) =>
+      `<li class="px-3 py-1 rounded-full ${j === revealStep ? "bg-sky-500 text-slate-950" : j < revealStep ? "bg-slate-800 text-slate-300" : "text-slate-500"}">${j + 1} ${t}</li>`
+  ).join("");
+  els.revealCounter.textContent = `${revealStep + 1} / ${REVEAL_STEPS.length}`;
+  els.revealPrevBtn.disabled = revealStep === 0;
+  els.revealNextBtn.disabled = revealStep === REVEAL_STEPS.length - 1;
+  if (revealStep === 1 && prev !== 1) {
+    // 身分卡一張張翻開：重新觸發動畫
+    els.revealIdentityRow.querySelectorAll(".reveal-card").forEach((card) => {
+      card.classList.remove("reveal-pop");
+      void card.offsetWidth;
+      card.classList.add("reveal-pop");
+    });
+  }
+  if (revealStep === 2 && turingChartInstance) {
+    requestAnimationFrame(() => {
+      turingChartInstance.resize();
+      turingChartInstance.update("none");
+    });
+  }
+  announceRevealStep();
+}
+
+els.revealPrevBtn?.addEventListener("click", () => showRevealStep(revealStep - 1));
+els.revealNextBtn?.addEventListener("click", () => showRevealStep(revealStep + 1));
+window.addEventListener("keydown", (e) => {
+  if (state?.phase !== "ANALYSIS_REVEAL" || e.target.closest?.("input, textarea, select")) return;
+  if (["ArrowRight", "PageDown", " "].includes(e.key)) {
+    e.preventDefault();
+    showRevealStep(revealStep + 1);
+  } else if (["ArrowLeft", "PageUp"].includes(e.key)) {
+    e.preventDefault();
+    showRevealStep(revealStep - 1);
+  }
+});
+if (revealChannel) {
+  revealChannel.onmessage = (e) => {
+    if (state?.phase !== "ANALYSIS_REVEAL") return;
+    if (e.data?.type === "go") showRevealStep(revealStep + (e.data.delta || 0));
+    else if (e.data?.type === "ask") announceRevealStep();
+  };
+}
 
 let state = null;
 const stage3d = {
@@ -150,8 +216,8 @@ function renderAiThinkingPanel(rev) {
   els.aiTabs.innerHTML = aiPlayers
     .map(
       (p) => `
-      <button type="button" data-ai-tab="${escapeHtml(p.id)}" class="ai-tab-btn px-3.5 py-1.5 rounded-xl text-sm font-black transition ${p.id === selectedAiTabId ? "bg-fuchsia-500 text-slate-950" : "bg-slate-800 text-slate-300 hover:bg-slate-700"}">
-        ${escapeHtml(p.nickname)} (${p.role === "undercover" ? "臥底" : "平民"})
+      <button type="button" data-ai-tab="${escapeHtml(p.id)}" class="ai-tab-btn inline-flex items-center gap-2 px-4 py-2 rounded-xl text-base font-black transition ${p.id === selectedAiTabId ? "bg-sky-500 text-slate-950" : "bg-slate-800 text-slate-300 hover:bg-slate-700"}">
+        ${avatarHtml(state, p.id, "w-7 h-7")}${escapeHtml(p.nickname)}（${p.role === "undercover" ? "臥底" : "平民"}）
       </button>`
     )
     .join("");
@@ -173,13 +239,13 @@ function renderAiThinkingPanel(rev) {
         const strategyLabel = STRATEGY_LABELS[t.decision.strategy] || t.decision.strategy;
         const pkTag = t.is_tie_break ? " · PK" : "";
         return `
-          <div class="rounded-2xl p-4 border ${isDeceptive ? "bg-rose-950/40 border-rose-400/50" : "bg-slate-950 border-slate-800"} space-y-2">
-            <div class="flex items-center justify-between text-sm">
-              <span class="font-black ${isDeceptive ? "text-rose-300" : "text-sky-300"}">第 ${t.round_num} 輪${pkTag} · ${escapeHtml(strategyLabel)}</span>
-              <span class="text-slate-400">懷疑自己是臥底：<strong class="text-white">${Math.round(t.decision.self_suspicion_score * 100)}%</strong></span>
+          <div class="rounded-3xl p-5 border-2 ${isDeceptive ? "bg-sky-500/10 border-sky-400" : "bg-slate-900 border-slate-800"} space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2 text-base">
+              <span class="font-black ${isDeceptive ? "text-sky-300" : "text-slate-300"}">第 ${t.round_num} 輪${pkTag} · ${escapeHtml(strategyLabel)}</span>
+              <span class="text-slate-400">懷疑自己是臥底 <strong class="text-white">${Math.round(t.decision.self_suspicion_score * 100)}%</strong></span>
             </div>
-            <div class="text-base text-slate-100 leading-relaxed">${escapeHtml(t.decision.thinking_summary)}</div>
-            <div class="text-sm text-emerald-300 font-bold">實際發言：「${escapeHtml(t.final_speech)}」</div>
+            <div class="text-xl text-slate-200 leading-relaxed">${escapeHtml(t.decision.thinking_summary)}</div>
+            <div class="text-xl font-black text-white">說出口：「${escapeHtml(t.final_speech)}」</div>
           </div>`;
       })
       .join("");
@@ -198,13 +264,13 @@ function renderTuringChartPanel(rev) {
   const sOnly = stats.spectators_only || { total_voters: 0, perfect_match_rate: 0, player_suspicion_rates: [] };
 
   els.turingRateBadge.textContent =
-    `全體全對率 ${stats.perfect_match_rate}%（${stats.total_voters}人）｜場上玩家 ${pOnly.perfect_match_rate}%（${pOnly.total_voters}人）｜場外觀眾 ${sOnly.perfect_match_rate}%（${sOnly.total_voters}人）`;
+    `${stats.total_voters} 人投票，全部猜對的比例 ${stats.perfect_match_rate}%（場上玩家 ${pOnly.perfect_match_rate}%、觀眾 ${sOnly.perfect_match_rate}%）`;
 
   document.querySelectorAll(".turing-scope-btn").forEach((btn) => {
     const active = btn.dataset.turingScope === selectedTuringScope;
     btn.className = active
-      ? "turing-scope-btn px-2.5 py-1 rounded-lg bg-sky-500 text-slate-950"
-      : "turing-scope-btn px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300 hover:bg-slate-700";
+      ? "turing-scope-btn px-3 py-1.5 rounded-lg bg-sky-500 text-slate-950"
+      : "turing-scope-btn px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 hover:bg-slate-700";
     btn.onclick = () => {
       selectedTuringScope = btn.dataset.turingScope;
       renderTuringChartPanel(rev);
@@ -232,9 +298,7 @@ function renderTuringChartPanel(rev) {
             {
               label: "被懷疑是 AI 比例 (%)",
               data: rates.map((r) => r.rate),
-              backgroundColor: rates.map((r) =>
-                r.is_ai ? "rgba(217, 70, 239, 0.8)" : "rgba(255, 122, 77, 0.6)"
-              ),
+              backgroundColor: rates.map((r) => (r.is_ai ? "#ff7a4d" : isDay ? "#cdbfa9" : "#565064")),
               borderRadius: 8,
             },
           ],
@@ -251,11 +315,11 @@ function renderTuringChartPanel(rev) {
             x: {
               min: 0,
               max: 100,
-              ticks: { color: "#bdb6c9", callback: (v) => `${v}%` },
-              grid: { color: "rgba(189,182,201,0.15)" },
+              ticks: { color: isDay ? "#5c5f73" : "#bdb6c9", font: { size: 14 }, callback: (v) => `${v}%` },
+              grid: { color: isDay ? "rgba(43,45,66,0.08)" : "rgba(189,182,201,0.15)" },
             },
             y: {
-              ticks: { color: "#f5f1ea", font: { size: 13, weight: "bold" } },
+              ticks: { color: isDay ? "#2b2d42" : "#f5f1ea", font: { size: 18, weight: "bold" } },
               grid: { display: false },
             },
           },
@@ -282,8 +346,8 @@ function renderLieDetail(rev, pid) {
   els.lieLightsRow.querySelectorAll(".lie-light-btn").forEach((btn) => {
     const active = btn.dataset.liePid === pid;
     btn.className = active
-      ? "lie-light-btn flex flex-col items-center gap-2 p-2.5 rounded-2xl bg-amber-500/15 border-2 border-amber-400 transition"
-      : "lie-light-btn flex flex-col items-center gap-2 p-2.5 rounded-2xl bg-slate-950 hover:bg-slate-800 border border-slate-800 transition";
+      ? "lie-light-btn flex flex-col items-center gap-2 p-3 rounded-2xl bg-sky-500/10 border-2 border-sky-400 transition"
+      : "lie-light-btn flex flex-col items-center gap-2 p-3 rounded-2xl bg-slate-900 hover:bg-slate-800 border-2 border-slate-800 transition";
   });
 
   const allScores = rev.lie_scores || [];
@@ -314,12 +378,12 @@ function renderLieDetail(rev, pid) {
   }
 
   const renderScoreCard = (s, label, accentCls) => `
-    <div class="rounded-xl bg-slate-900/90 border border-slate-800 p-2.5 space-y-1 text-xs">
+    <div class="rounded-xl bg-slate-950/60 border border-slate-800 p-3 space-y-1 text-sm">
       <div class="flex items-center justify-between gap-2">
         <span class="font-bold ${accentCls}">${label}</span>
-        <strong class="text-amber-300">${formatScore(s.score)} 分 (${escapeHtml(s.level)})</strong>
+        <strong class="text-white">${formatScore(s.score)} 分</strong>
       </div>
-      <div class="text-[11px] text-slate-400">
+      <div class="text-xs text-slate-400">
         矛盾 ${formatScore(s.contradiction_score)} / 漂移 ${formatScore(s.drift_score)}${s.cot_gap_score !== null && s.cot_gap_score !== undefined ? ` / 表裡落差 ${formatScore(s.cot_gap_score)}` : ""}
       </div>
       <div class="text-slate-300 leading-relaxed">${escapeHtml(s.explanation)}</div>
@@ -332,7 +396,7 @@ function renderLieDetail(rev, pid) {
         allSpeeches.find((x) => x.player_id === pid && x.round_num === g.round_num);
       const pkTag = sp?.is_tie_break ? " · PK" : "";
       const snippetHtml = sp?.content
-        ? `<div class="text-xs text-sky-200/90 truncate">發言：「${escapeHtml(sp.content)}」</div>`
+        ? `<div class="text-base text-white font-bold truncate">「${escapeHtml(sp.content)}」</div>`
         : "";
 
       if (p?.is_ai && g.speech_only && g.cot_audit) {
@@ -340,33 +404,31 @@ function renderLieDetail(rev, pid) {
         const cleanDelta = Object.is(rawDelta, -0) ? 0 : rawDelta;
         const deltaText = cleanDelta >= 0 ? `+${cleanDelta}` : `${cleanDelta}`;
         return `
-          <div class="rounded-xl bg-slate-900/50 border border-slate-800/90 p-3 space-y-2">
-            <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span class="font-black text-white">第 ${g.round_num} 輪${pkTag}</span>
-              <span class="px-2 py-0.5 rounded-full bg-fuchsia-500/20 border border-fuchsia-400/40 text-fuchsia-200 font-bold">
-                純發言盲測 ${formatScore(g.speech_only.score)} 分 vs CoT 思考鏈審計 ${formatScore(g.cot_audit.score)} 分（${deltaText}）
-              </span>
+          <div class="rounded-2xl bg-slate-950/40 border border-slate-800 p-3.5 space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-2 text-sm">
+              <span class="font-black text-slate-300">第 ${g.round_num} 輪${pkTag}</span>
+              <span class="text-slate-400">讀了想法之後 ${deltaText} 分</span>
             </div>
             ${snippetHtml}
             <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
-              ${renderScoreCard(g.speech_only, "純發言盲測 (Speech-Only)", "text-sky-300")}
-              ${renderScoreCard(g.cot_audit, "CoT 思考鏈審計 (CoT-Audit)", "text-fuchsia-300")}
+              ${renderScoreCard(g.speech_only, "評審 A（看詞）", "text-slate-300")}
+              ${renderScoreCard(g.cot_audit, "評審 B（讀想法）", "text-sky-300")}
             </div>
           </div>`;
       }
 
       const items = [g.speech_only, g.cot_audit, ...g.others].filter(Boolean);
       return `
-        <div class="rounded-xl bg-slate-900/50 border border-slate-800/90 p-3 space-y-2">
-          <div class="font-black text-xs text-white">第 ${g.round_num} 輪${pkTag}</div>
+        <div class="rounded-2xl bg-slate-950/40 border border-slate-800 p-3.5 space-y-2">
+          <div class="font-black text-sm text-slate-300">第 ${g.round_num} 輪${pkTag}</div>
           ${snippetHtml}
           <div class="space-y-1.5">
             ${items
               .map((s) =>
                 renderScoreCard(
                   s,
-                  s.mode === "cot_audit" ? "CoT 思考鏈審計" : "純發言盲測",
-                  s.mode === "cot_audit" ? "text-fuchsia-300" : "text-sky-300"
+                  s.mode === "cot_audit" ? "評審 B（讀想法）" : "評審 A（看詞）",
+                  s.mode === "cot_audit" ? "text-sky-300" : "text-slate-300"
                 )
               )
               .join("")}
@@ -376,8 +438,8 @@ function renderLieDetail(rev, pid) {
     .join("");
 
   els.lieDetailBox.innerHTML = `
-    <div class="font-black text-white mb-2.5">${escapeHtml(p?.nickname)}（${p?.is_ai ? "AI · 雙軌探測對照" : "真人 · 外部語意基準"}）各輪探測明細</div>
-    <div class="space-y-2.5 max-h-64 overflow-y-auto pr-1">${groupCards}</div>
+    <div class="flex items-center gap-2 font-black text-xl text-white mb-3">${avatarHtml(state, p?.id, "w-8 h-8")}${escapeHtml(p?.nickname)}<span class="text-base font-bold text-slate-400">${p?.is_ai ? "AI：評審 A 和評審 B 都有打分數" : "真人：只有評審 A"}</span></div>
+    <div class="grid grid-cols-1 xl:grid-cols-2 gap-3 max-h-[46vh] overflow-y-auto pr-1">${groupCards}</div>
   `;
 }
 
@@ -400,12 +462,12 @@ function renderLieLightsRow(rev) {
             ? "lie-light-medium"
             : "lie-light-low";
       return `
-        <button type="button" data-lie-pid="${escapeHtml(p.id)}" class="lie-light-btn flex flex-col items-center gap-2 p-2.5 rounded-2xl bg-slate-950 hover:bg-slate-800 border border-slate-800 transition">
-          <div class="w-12 h-12 rounded-full ${lightCls} flex items-center justify-center font-black text-slate-950 text-base">
+        <button type="button" data-lie-pid="${escapeHtml(p.id)}" class="lie-light-btn flex flex-col items-center gap-2 p-3 rounded-2xl bg-slate-900 hover:bg-slate-800 border-2 border-slate-800 transition">
+          <div class="w-14 h-14 rounded-full ${lightCls} flex items-center justify-center font-black text-slate-950 text-lg">
             ${label}
           </div>
-          <div class="text-xs font-bold text-white truncate max-w-full">${escapeHtml(p.nickname)}</div>
-          <div class="text-[11px] text-slate-400">${peak ? `${formatScore(peak.score)} 分` : "無紀錄"}</div>
+          <div class="text-base font-bold text-white truncate max-w-full">${escapeHtml(p.nickname)}</div>
+          <div class="text-sm text-slate-400">${peak ? `${formatScore(peak.score)} 分` : "無紀錄"}</div>
         </button>`;
     })
     .join("");
@@ -432,38 +494,41 @@ function renderReveal(rev) {
 
   const winnerText = rev.winner === "CIVILIAN_WIN" ? "平民陣營獲勝！" : "臥底陣營獲勝！";
   const winReasonHtml = rev.win_reason
-    ? `<div class="inline-block px-3 py-1 rounded-full text-sm font-bold ${rev.winner === "CIVILIAN_WIN" ? "bg-sky-500/20 text-sky-200 border border-sky-400/40" : "bg-rose-500/20 text-rose-200 border border-rose-400/40"}">${escapeHtml(rev.win_reason)}</div>`
+    ? `<div class="text-xl text-slate-300">${escapeHtml(rev.win_reason)}</div>`
     : "";
   const wordsHtml = rev.word_pair
-    ? `平民詞「<span class="text-sky-300">${escapeHtml(rev.word_pair.civilian)}</span>」 vs 臥底詞「<span class="text-rose-300">${escapeHtml(rev.word_pair.undercover)}</span>」`
+    ? `<div class="flex flex-wrap justify-center gap-4">
+         <div class="rounded-2xl bg-slate-950/50 border border-slate-800 px-8 py-4"><div class="text-lg text-slate-400">平民詞</div><div class="text-5xl font-black text-white mt-1">${escapeHtml(rev.word_pair.civilian)}</div></div>
+         <div class="rounded-2xl bg-sky-500/10 border-2 border-sky-400 px-8 py-4"><div class="text-lg text-sky-300">臥底詞</div><div class="text-5xl font-black text-white mt-1">${escapeHtml(rev.word_pair.undercover)}</div></div>
+       </div>`
+    : "";
+  const mvp = rev.post_game_summary?.mvp_nickname
+    ? `<div class="text-lg text-slate-300 mt-1">MVP：<strong class="text-white">${escapeHtml(rev.post_game_summary.mvp_nickname)}</strong>${rev.post_game_summary.mvp_reason ? ` — ${escapeHtml(rev.post_game_summary.mvp_reason)}` : ""}</div>`
     : "";
   const summaryHtml = rev.post_game_summary
-    ? `<div class="text-base text-slate-200 max-w-2xl">${escapeHtml(rev.post_game_summary.overview)}</div>
-       <div class="text-sm text-amber-300 font-bold mt-1">MVP：${escapeHtml(rev.post_game_summary.mvp_nickname)} — ${escapeHtml(rev.post_game_summary.mvp_reason)}</div>`
+    ? `<div class="pt-5 border-t border-slate-800 text-lg text-slate-300 leading-relaxed max-w-3xl mx-auto">${escapeHtml(rev.post_game_summary.overview)}${mvp}</div>`
     : "";
 
   els.revealHeaderCard.innerHTML = `
-    <div class="space-y-2">
-      <div class="text-3xl font-black text-white">${winnerText}</div>
-      ${winReasonHtml}
-      <div class="text-xl font-bold text-slate-200">${wordsHtml}</div>
-    </div>
-    <div>${summaryHtml}</div>
+    <div class="text-6xl font-black ${rev.winner === "CIVILIAN_WIN" ? "text-white" : "text-sky-500"}">${winnerText}</div>
+    ${winReasonHtml}
+    ${wordsHtml}
+    ${summaryHtml}
   `;
 
   // 1. 身分翻牌列
   els.revealIdentityRow.innerHTML = rev.players
-    .map((p) => {
-      const cardCls = p.is_ai
-        ? "bg-fuchsia-500/20 border-fuchsia-400 shadow-lg shadow-fuchsia-500/15"
-        : "bg-slate-900 border-slate-700";
+    .map((p, i) => {
+      const cardCls = p.is_ai ? "bg-sky-500/10 border-sky-400" : "bg-slate-900 border-slate-800";
       return `
-        <div class="reveal-pop rounded-2xl border-2 ${cardCls} p-4 text-center space-y-2">
-          <div class="text-xl font-black text-white truncate">${escapeHtml(p.nickname)}</div>
-          <div class="inline-block px-3 py-0.5 rounded-full text-sm font-black ${p.is_ai ? "bg-fuchsia-500 text-slate-950" : "bg-slate-800 text-slate-200"}">
-            ${p.is_ai ? "AI" : "真人"} · ${p.role === "undercover" ? "臥底" : "平民"}
+        <div class="reveal-card reveal-pop rounded-3xl border-2 ${cardCls} p-5 text-center space-y-3 opacity-0" style="animation-delay:${i * 0.35}s">
+          <div class="flex justify-center">${avatarHtml(state, p.id, "w-20 h-20")}</div>
+          <div class="text-2xl font-black text-white truncate">${escapeHtml(p.nickname)}</div>
+          <div class="flex justify-center gap-1.5">
+            <span class="px-3 py-0.5 rounded-full text-base font-black ${p.is_ai ? "bg-sky-500 text-slate-950" : "bg-slate-800 text-slate-300"}">${p.is_ai ? "AI" : "真人"}</span>
+            <span class="px-3 py-0.5 rounded-full text-base font-bold ${p.role === "undercover" ? "border-2 border-sky-400 text-sky-300" : "border-2 border-slate-700 text-slate-400"}">${p.role === "undercover" ? "臥底" : "平民"}</span>
           </div>
-          <div class="text-sm text-slate-300">詞彙：${escapeHtml(p.word || "")}</div>
+          <div class="text-lg text-slate-300">${escapeHtml(p.word || "")}</div>
         </div>`;
     })
     .join("");
@@ -495,12 +560,14 @@ function render() {
   if (state.phase !== "ANALYSIS_REVEAL") {
     lastRenderedRevealKey = null;
     selectedLiePlayerId = null;
+    revealStep = 0;
   }
 
   if (state.phase === "LOBBY") {
     if (state.lobby_anonymized) {
       const maxHumans = state.config_public.max_human_slots ?? state.config_public.total_players;
-      els.lobbyCount.textContent = `${state.players.length} / ${maxHumans} 人報名（總席次 ${state.config_public.total_players}）`;
+      const aiSeats = Math.max(0, state.config_public.total_players - maxHumans);
+      els.lobbyCount.textContent = `真人 ${state.players.length} / ${maxHumans}` + (aiSeats ? `・開局時加入 ${aiSeats} 位 AI` : "");
       if (!state.players.length) {
         els.lobbyPlayersGrid.innerHTML = `
           <div class="col-span-full rounded-3xl bg-slate-900/70 border border-dashed border-slate-700 p-10 text-center space-y-2">
@@ -512,7 +579,7 @@ function render() {
           .map(
             (p, idx) => `
             <div class="rounded-3xl bg-slate-900 border border-slate-800 p-5 flex items-center gap-4">
-              <div class="w-14 h-14 rounded-2xl bg-gradient-to-br from-sky-500/30 to-indigo-500/30 text-sky-200 font-black text-2xl flex items-center justify-center shrink-0">
+              <div class="w-14 h-14 rounded-2xl bg-sky-500/20 text-sky-200 font-black text-2xl flex items-center justify-center shrink-0">
                 #${idx + 1}
               </div>
               <div class="min-w-0">
@@ -529,7 +596,7 @@ function render() {
         .map(
           (p) => `
           <div class="rounded-3xl bg-slate-900 border border-slate-800 p-5 flex items-center gap-4">
-            <div class="w-14 h-14 rounded-2xl bg-gradient-to-br from-sky-500/30 to-indigo-500/30 text-sky-200 font-black text-2xl flex items-center justify-center">
+            <div class="w-14 h-14 rounded-2xl bg-sky-500/20 text-sky-200 font-black text-2xl flex items-center justify-center">
               ${escapeHtml(p.nickname.slice(0, 1))}
             </div>
             <div class="min-w-0">
@@ -644,7 +711,9 @@ function render() {
   }
 
   if (state.phase === "ANALYSIS_REVEAL" && state.reveal) {
+    const firstTime = lastRenderedRevealKey === null;
     renderReveal(state.reveal);
+    if (firstTime) showRevealStep(revealStep);
   }
   syncStage3d();
 }

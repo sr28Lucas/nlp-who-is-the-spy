@@ -2,6 +2,8 @@
 // 做法是覆寫 Tailwind 的色階，頁面上的 class 不用改：
 //   夜色：slate = 夜色中性色、sky = 珊瑚橘、indigo = 綠絨。
 //   米白：同一組顏色，但色階反轉（深的變淺、淺的變深），讓原本寫給深底的文字在淺底上也看得清楚。
+//   兩種配色都只用一個強調色（珊瑚橘）：紫紅色（fuchsia、purple）一律換成珊瑚橘；
+//   米白模式的 indigo 換成中性色。綠（成功）、紅（危險）、黃（倒數、提醒）保留原本的意思。
 // 每個頁面用 <html data-theme-default="day|night"> 指定預設；使用者切換後記在 localStorage（每種頁面分開記）。
 // 必須在 Tailwind 的 script 之後、頁面內容之前載入。
 (function () {
@@ -37,15 +39,25 @@
   }
   document.documentElement.dataset.theme = theme;
 
+  const coralDay = scale(flip(NIGHT.sky));
+  const coralNight = scale(NIGHT.sky);
   const colors =
     theme === "day"
       ? {
-          slate: scale(DAY_SLATE),
-          sky: scale(flip(NIGHT.sky)),
-          indigo: scale(flip(NIGHT.indigo)),
           ...Object.fromEntries(Object.entries(DEFAULTS).map(([k, v]) => [k, scale(flip(v))])),
+          slate: scale(DAY_SLATE),
+          sky: coralDay,
+          indigo: scale(DAY_SLATE),
+          fuchsia: coralDay,
+          purple: coralDay,
         }
-      : { slate: scale(NIGHT.slate), sky: scale(NIGHT.sky), indigo: scale(NIGHT.indigo) };
+      : {
+          slate: scale(NIGHT.slate),
+          sky: coralNight,
+          indigo: scale(NIGHT.indigo),
+          fuchsia: coralNight,
+          purple: coralNight,
+        };
 
   window.tailwind = window.tailwind || {};
   tailwind.config = {

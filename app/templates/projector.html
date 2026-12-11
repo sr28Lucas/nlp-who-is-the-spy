@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block page %}projector{% endblock %}
-{% block theme_default %}night{% endblock %}
+{% block theme_default %}day{% endblock %}
 {% block title %}投影大螢幕 · 房間 {{ room_code }}{% endblock %}
 
 {% block body_class %}bg-slate-950 text-slate-100 min-h-screen overflow-x-hidden{% endblock %}
@@ -14,13 +14,13 @@
   <!-- 頂部大字體橫幅 -->
   <header class="flex items-center justify-between gap-4 border-b border-slate-800 pb-4">
     <div class="flex items-center gap-4">
-      <div class="text-3xl font-black bg-gradient-to-r from-sky-300 via-indigo-200 to-fuchsia-300 bg-clip-text text-transparent">
-        誰是臥底 × AI
+      <div class="text-3xl font-black text-white">
+        誰是臥底 × <span class="text-sky-500">AI</span>
       </div>
-      <span class="px-4 py-1 rounded-2xl bg-slate-900 border border-slate-700 text-sky-300 font-black text-xl tracking-[0.25em]">
+      <span class="px-4 py-1 rounded-2xl bg-slate-800 text-white font-black text-xl tracking-[0.25em]">
         {{ room_code }}
       </span>
-      <span id="phaseBadge" class="px-4 py-1 rounded-2xl bg-indigo-500/20 border border-indigo-400/40 text-indigo-200 font-black text-lg">
+      <span id="phaseBadge" class="px-4 py-1 rounded-2xl bg-sky-500/15 text-sky-300 font-black text-lg">
         準備大廳
       </span>
     </div>
@@ -76,7 +76,7 @@
         <span id="typingText"></span>
         <span class="inline-flex gap-1.5"><span class="typing-dot"></span><span class="typing-dot"></span><span class="typing-dot"></span></span>
       </div>
-      <div id="roundResultBanner" class="hidden mt-4 p-5 rounded-2xl bg-gradient-to-r from-rose-500/20 to-amber-500/20 border border-amber-400/50 text-center space-y-1"></div>
+      <div id="roundResultBanner" class="hidden mt-4 p-5 rounded-2xl bg-sky-500/15 border border-sky-400/50 text-center space-y-1"></div>
     </div>
   </section>
 
@@ -92,56 +92,64 @@
     </div>
   </section>
 
-  <!-- 4. 賽後揭曉與 AI 內心復盤（對齊提案示意圖） -->
-  <section id="revealSection" class="hidden flex-1 space-y-6">
-    <!-- 頂部勝負與詞組＋賽評總結 -->
-    <div id="revealHeaderCard" class="rounded-3xl bg-gradient-to-r from-indigo-950 via-slate-900 to-fuchsia-950 border border-indigo-500/40 p-6 flex flex-wrap items-center justify-between gap-4"></div>
+  <!-- 4. 賽後揭曉：分 5 步，一次只看一塊。← → 鍵（或簡報筆的上下頁）切換；主控台也能按下一步 -->
+  <section id="revealSection" class="hidden flex-1 flex flex-col gap-5">
+    <nav class="flex flex-wrap items-center justify-between gap-3" aria-label="揭曉步驟">
+      <ol id="revealStepper" class="flex flex-wrap gap-2 text-base font-bold"></ol>
+      <div class="flex items-center gap-3">
+        <button id="revealPrevBtn" type="button" class="px-4 py-2 rounded-xl border border-slate-700 hover:border-sky-400 text-slate-200 font-bold disabled:opacity-30">← 上一步</button>
+        <span id="revealCounter" class="font-mono text-lg font-black text-slate-400 w-14 text-center">1 / 5</span>
+        <button id="revealNextBtn" type="button" class="px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-black disabled:opacity-30">下一步 →</button>
+      </div>
+    </nav>
 
-    <!-- 身分翻牌列（6 人並排） -->
-    <div class="space-y-2.5">
-      <div class="text-lg font-black text-slate-300">真實身分揭曉</div>
-      <div id="revealIdentityRow" class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3.5"></div>
+    <!-- 第 1 步：誰贏了、兩個詞 -->
+    <div data-reveal-step="0" class="reveal-step flex-1 grid place-items-center">
+      <div id="revealHeaderCard" class="w-full max-w-4xl rounded-3xl bg-slate-900 border border-slate-800 p-10 text-center space-y-6"></div>
     </div>
 
-    <!-- 下半雙欄：左「AI 逐輪內心想法」｜右「全班猜 AI 圖表 + 說謊探測器燈號列」 -->
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
-      <!-- AI 每輪想法 -->
-      <div class="lg:col-span-6 min-w-0 rounded-3xl bg-slate-900 border border-slate-800 p-6 space-y-4">
-        <div class="flex items-center justify-between flex-wrap gap-2">
-          <h3 class="text-xl font-black text-fuchsia-300">AI 每一輪的內心想法</h3>
-          <div id="aiTabs" class="flex gap-2"></div>
-        </div>
-        <div id="aiThinkingTimeline" class="space-y-3 max-h-[380px] overflow-y-auto pr-1"></div>
-      </div>
+    <!-- 第 2 步：真實身分，一張張翻開 -->
+    <div data-reveal-step="1" class="reveal-step hidden flex-1 flex flex-col justify-center gap-6">
+      <h2 class="text-4xl font-black text-white text-center">真實身分</h2>
+      <div id="revealIdentityRow" class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4"></div>
+    </div>
 
-      <!-- 圖靈測試長條圖 + 說謊探測器燈號 -->
-      <div class="lg:col-span-6 min-w-0 space-y-5">
-        <div class="rounded-3xl bg-slate-900 border border-slate-800 p-6 space-y-3 overflow-hidden">
-          <div class="flex items-center justify-between flex-wrap gap-2">
-            <h3 class="text-xl font-black text-sky-300">全班猜 AI 得票率（圖靈測試）</h3>
-            <div id="turingViewTabs" class="flex gap-1.5 text-xs font-black">
-              <button type="button" data-turing-scope="all" class="turing-scope-btn px-2.5 py-1 rounded-lg bg-sky-500 text-slate-950">全部</button>
-              <button type="button" data-turing-scope="players" class="turing-scope-btn px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300">僅場上玩家</button>
-              <button type="button" data-turing-scope="spectators" class="turing-scope-btn px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300">僅場外觀眾</button>
-            </div>
-          </div>
-          <div id="turingRateBadge" class="text-sm font-bold text-emerald-300"></div>
-          <div class="relative w-full h-52 overflow-hidden">
-            <canvas id="turingChart"></canvas>
-          </div>
+    <!-- 第 3 步：全班猜 AI 的結果 -->
+    <div data-reveal-step="2" class="reveal-step hidden flex-1 flex flex-col gap-4 min-w-0">
+      <div class="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 class="text-4xl font-black text-white">全班猜 AI 的結果</h2>
+          <div id="turingRateBadge" class="text-xl font-bold text-slate-300 mt-2"></div>
         </div>
-
-        <div class="rounded-3xl bg-slate-900 border border-slate-800 p-6 space-y-4">
-          <div class="flex items-center justify-between flex-wrap gap-2">
-            <h3 class="text-xl font-black text-amber-300">說謊探測器燈號（點擊查看三維度分數）</h3>
-            <span class="text-xs text-slate-400">真人：外部語意基準｜AI：外部語意＋思考鏈雙軌探測</span>
-          </div>
-          <div id="lieLightsRow" class="grid grid-cols-3 sm:grid-cols-6 gap-3"></div>
-          <div id="lieDetailBox" class="rounded-2xl bg-slate-950 border border-slate-800 p-4 text-sm text-slate-300">
-            點選上方任一位玩家的燈號，即可展開詞彙矛盾度、跨輪漂移與思考鏈表裡落差分析。
-          </div>
+        <div id="turingViewTabs" class="flex gap-1.5 text-sm font-black">
+          <button type="button" data-turing-scope="all" class="turing-scope-btn px-3 py-1.5 rounded-lg bg-sky-500 text-slate-950">全部</button>
+          <button type="button" data-turing-scope="players" class="turing-scope-btn px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300">只看場上玩家</button>
+          <button type="button" data-turing-scope="spectators" class="turing-scope-btn px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300">只看觀眾</button>
         </div>
       </div>
+      <div class="text-base text-slate-400">每一條是一位玩家被猜成 AI 的比例。橘色是真的 AI。</div>
+      <div class="relative w-full flex-1 min-h-[45vh] rounded-3xl bg-slate-900 border border-slate-800 p-6 overflow-hidden">
+        <canvas id="turingChart"></canvas>
+      </div>
+    </div>
+
+    <!-- 第 4 步：AI 每一輪的想法 -->
+    <div data-reveal-step="3" class="reveal-step hidden flex-1 flex flex-col gap-4 min-w-0">
+      <div class="flex flex-wrap items-end justify-between gap-3">
+        <h2 class="text-4xl font-black text-white">AI 每一輪的想法</h2>
+        <div id="aiTabs" class="flex flex-wrap gap-2"></div>
+      </div>
+      <div id="aiThinkingTimeline" class="grid grid-cols-1 lg:grid-cols-2 gap-4 content-start"></div>
+    </div>
+
+    <!-- 第 5 步：測謊分數 -->
+    <div data-reveal-step="4" class="reveal-step hidden flex-1 flex flex-col gap-4 min-w-0">
+      <div class="flex flex-wrap items-end justify-between gap-3">
+        <h2 class="text-4xl font-black text-white">測謊分數</h2>
+        <span class="text-base text-slate-400">每個人取最高的一句。點名字看每一輪。</span>
+      </div>
+      <div id="lieLightsRow" class="grid grid-cols-3 lg:grid-cols-6 gap-3"></div>
+      <div id="lieDetailBox" class="rounded-3xl bg-slate-900 border border-slate-800 p-5 text-base text-slate-300"></div>
     </div>
   </section>
 </div>

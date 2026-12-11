@@ -66,6 +66,8 @@ const els = {
   hostPlayersGrid: document.getElementById("hostPlayersGrid"),
   guessProgressBadge: document.getElementById("guessProgressBadge"),
   liveFeed: document.getElementById("liveFeed"),
+  liveFeedSection: document.getElementById("liveFeedSection"),
+  cfgSummary: document.getElementById("cfgSummary"),
 };
 
 let state = null;
@@ -77,6 +79,19 @@ let metaLoaded = false;
 let formInitializedFromState = false;
 let lastSyncedConfigJson = null;
 let pendingConfigUpdate = false;
+
+// 揭曉頁分 5 步。主控台和投影幕開在同一台電腦的同一個瀏覽器時，用 BroadcastChannel 互傳目前在第幾步，
+// 主持人可以直接在這裡按「下一步」；不同瀏覽器時，改在投影幕視窗按方向鍵。
+const revealChannel = "BroadcastChannel" in window ? new BroadcastChannel(`spy-reveal-${roomCode}`) : null;
+let revealStepInfo = null; // { step, total, title }
+if (revealChannel) {
+  revealChannel.onmessage = (e) => {
+    if (e.data?.type === "step") {
+      revealStepInfo = e.data;
+      if (state?.phase === "ANALYSIS_REVEAL") renderContextualActions();
+    }
+  };
+}
 
 function showToast(msg, isError = false) {
   els.toastBar.textContent = msg;
@@ -165,6 +180,25 @@ function syncConfigFormFromState(cfg) {
       }
     }
   }
+}
+
+// 「目前設定」一行摘要：用伺服器確認過的設定，讓大廳不用展開進階設定也看得到
+function renderConfigSummary(cfg) {
+  if (!els.cfgSummary || !cfg) return;
+  const pct = Math.round(Number(cfg.deception_level ?? 0.55) * 100);
+  const tier = DECEPTION_TIERS[snapDeceptionTier(pct)].tag.replace(/型$/, "");
+  let words = "詞組隨機";
+  if (cfg.custom_civilian_word && cfg.custom_undercover_word) {
+    words = `自訂詞 ${cfg.custom_civilian_word}／${cfg.custom_undercover_word}`;
+  } else if (cfg.word_pair_id) {
+    const opt = [...els.cfgWordPair.options].find((o) => o.value === cfg.word_pair_id);
+    words = opt ? opt.textContent.replace(/^\[[^\]]*\]\s*/, "") : "指定詞組";
+  }
+  const modelOpt = [...els.cfgPlayerModel.options].find((o) => o.value === `${cfg.llm_provider}|${cfg.llm_model}`);
+  const model = modelOpt ? modelOpt.textContent : cfg.llm_model || "";
+  els.cfgSummary.textContent =
+    `${cfg.total_players} 人（AI ${cfg.ai_count}）・臥底 ${cfg.undercover_count}・${tier} ${pct}%・${words}` +
+    (model ? `・AI 模型：${model}` : "");
 }
 
 function renderWarmupBadge(warmup) {
@@ -257,6 +291,7 @@ async function loadMetaAndQr() {
       metaLoaded = true;
       if (state?.config) {
         syncConfigFormFromState(state.config);
+        renderConfigSummary(state.config);
       }
     }
     if (qrResp.ok) {
@@ -360,7 +395,7 @@ function renderContextualActions() {
     buttons.push({
       action: "START",
       label: "開始遊戲 / 發牌",
-      cls: "sm:col-span-2 py-3.5 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-black text-base",
+      cls: "sm:col-span-2 py-3.5 bg-sky-500 hover:bg-sky-400 text-slate-950 font-black text-base",
     });
   } else if (phase === "ASSIGNING") {
     hint = "發牌展示 3 秒後將自動進入發言";
@@ -410,20 +445,34 @@ function renderContextualActions() {
     buttons.push({
       action: "REVEAL",
       label: "結束全班投票並揭曉答案！",
-      cls: "sm:col-span-2 py-3.5 bg-gradient-to-r from-sky-500 to-fuchsia-500 hover:from-sky-400 hover:to-fuchsia-400 text-white font-black text-base",
+      cls: "sm:col-span-2 py-3.5 bg-sky-500 hover:bg-sky-400 text-slate-950 font-black text-base",
     });
   } else if (phase === "ANALYSIS_REVEAL") {
-    const winInfo = state.win_reason ? `${state.win_reason}｜` : "";
-    hint = `${winInfo}${state.last_archive_id ? `已自動存檔：${state.last_archive_id}` : "本局已揭曉"}`;
+    hint = revealStepInfo
+      ? `投影幕：第 ${revealStepInfo.step + 1} / ${revealStepInfo.total} 步「${revealStepInfo.title}」`
+      : "在投影幕視窗按 → 鍵往下揭曉";
+    if (state.last_archive_id) hint += `｜已存檔 ${state.last_archive_id}`;
+    if (revealChannel) {
+      buttons.push({
+        action: "REVEAL_PREV",
+        label: "← 上一步",
+        cls: "py-3 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-sm",
+      });
+      buttons.push({
+        action: "REVEAL_NEXT",
+        label: "揭曉下一步 →",
+        cls: "py-3 bg-sky-500 hover:bg-sky-400 text-slate-950 font-black text-sm",
+      });
+    }
     buttons.push({
       action: "EXPORT",
       label: "下載完整對局 JSON",
-      cls: "py-3 bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/50 text-emerald-200 font-black text-sm",
+      cls: "py-3 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-sm",
     });
     buttons.push({
       action: "RESTART",
       label: "再開一局（保留成員）",
-      cls: "py-3 bg-sky-500 hover:bg-sky-400 text-slate-950 font-black text-sm",
+      cls: "py-3 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-sm",
     });
   }
 
@@ -442,6 +491,8 @@ function renderContextualActions() {
       const act = btn.dataset.ctxAction;
       if (act === "EXPORT") {
         window.open(`/api/rooms/${roomCode}/export?token=${encodeURIComponent(hostToken)}`, "_blank");
+      } else if (act === "REVEAL_PREV" || act === "REVEAL_NEXT") {
+        revealChannel?.postMessage({ type: "go", delta: act === "REVEAL_NEXT" ? 1 : -1 });
       } else {
         wsClient.send("HOST_ACTION", { action: act });
       }
@@ -473,6 +524,8 @@ function render() {
   if (state.phase !== lastPhase) {
     els.lobbySetupDetails.open = state.phase === "LOBBY";
     lastPhase = state.phase;
+    revealStepInfo = null;
+    if (state.phase === "ANALYSIS_REVEAL") revealChannel?.postMessage({ type: "ask" });
   }
 
   els.phaseBadge.textContent =
@@ -491,6 +544,10 @@ function render() {
   [...els.configForm.elements].forEach((el) => {
     el.disabled = !isLobby;
   });
+  if (els.applyDemoPresetBtn) els.applyDemoPresetBtn.disabled = !isLobby;
+  renderConfigSummary(state.config);
+  // 大廳還沒有發言，先不顯示即時發言區
+  els.liveFeedSection?.classList.toggle("hidden", isLobby);
 
   renderContextualActions();
 
@@ -507,9 +564,9 @@ function render() {
       const isCurrent = p.id === state.current_speaker_id;
       const roleBadge =
         p.role === "undercover"
-          ? `<span class="px-2 py-0.5 rounded-full bg-rose-500/25 text-rose-200 text-[11px] font-bold">臥底</span>`
+          ? `<span class="px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 text-[11px] font-bold">臥底</span>`
           : p.role === "civilian"
-            ? `<span class="px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-200 text-[11px] font-bold">平民</span>`
+            ? `<span class="px-2 py-0.5 rounded-full border border-slate-700 text-slate-400 text-[11px] font-bold">平民</span>`
             : "";
       const kickBtn =
         isLobby && !p.is_ai
@@ -520,7 +577,7 @@ function render() {
           <div class="min-w-0">
             <div class="flex items-center gap-1.5 flex-wrap">
               <span class="font-bold text-sm text-white">${escapeHtml(p.nickname)}</span>
-              <span class="px-2 py-0.5 rounded-full text-[11px] font-bold ${p.is_ai ? "bg-fuchsia-500/25 text-fuchsia-200" : "bg-slate-800 text-slate-300"}">${p.is_ai ? "AI" : "真人"}</span>
+              <span class="px-2 py-0.5 rounded-full text-[11px] font-bold ${p.is_ai ? "bg-slate-200 text-slate-900" : "bg-slate-800 text-slate-300"}">${p.is_ai ? "AI" : "真人"}</span>
               ${roleBadge}
               ${!p.is_alive ? `<span class="text-[11px] text-rose-400 font-bold">已出局</span>` : ""}
             </div>
@@ -563,12 +620,12 @@ function render() {
           .join(" ");
 
         const traceBox = trace
-          ? `<div class="mt-2 p-2.5 rounded-xl bg-fuchsia-950/50 border border-fuchsia-500/30 text-xs space-y-1">
-              <div class="flex items-center justify-between text-fuchsia-300 font-bold">
+          ? `<div class="mt-2 p-2.5 rounded-xl bg-slate-900 border border-slate-800 text-xs space-y-1">
+              <div class="flex items-center justify-between text-slate-300 font-bold">
                 <span>AI 內心獨白（策略：${escapeHtml(STRATEGY_LABELS[trace.decision.strategy] || trace.decision.strategy)}）</span>
                 <span>懷疑自己是臥底：${Math.round(trace.decision.self_suspicion_score * 100)}%</span>
               </div>
-              <div class="text-fuchsia-100/90">${escapeHtml(trace.decision.thinking_summary)}</div>
+              <div class="text-slate-200">${escapeHtml(trace.decision.thinking_summary)}</div>
             </div>`
           : "";
 
@@ -578,7 +635,7 @@ function render() {
               <div class="text-xs font-bold">
                 <span class="text-slate-400">第 ${sp.round_num} 輪</span>${sp.is_tie_break ? `<span class="ml-1 px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px] font-black">· PK</span>` : ""}
                 <span class="ml-1.5 text-sky-300">${escapeHtml(sp.nickname)}</span>
-                <span class="ml-1 text-[11px] ${player?.is_ai ? "text-fuchsia-300" : "text-slate-500"}">(${player?.is_ai ? "AI" : "真人"})</span>
+                <span class="ml-1 text-[11px] ${player?.is_ai ? "text-white font-black" : "text-slate-500"}">(${player?.is_ai ? "AI" : "真人"})</span>
               </div>
               <div class="flex gap-1.5">${scoreBadges}</div>
             </div>

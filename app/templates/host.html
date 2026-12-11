@@ -1,49 +1,43 @@
 {% extends "base.html" %}
 {% block page %}host{% endblock %}
-{% block theme_default %}night{% endblock %}
+{% block theme_default %}day{% endblock %}
 {% block title %}主持人主控台 · 房間 {{ room_code }}{% endblock %}
 
 {% block body_class %}bg-slate-950 text-slate-100 min-h-screen{% endblock %}
 
 {% block content %}
 <div
-  class="max-w-7xl mx-auto p-4 md:p-6 space-y-5"
+  class="max-w-6xl mx-auto p-4 md:p-6 space-y-4"
   data-room-code="{{ room_code }}"
   data-initial-token="{{ initial_token }}"
 >
-  <!-- 頂部精簡狀態列 -->
-  <header class="rounded-3xl bg-slate-900 border border-slate-800 px-5 py-4 flex flex-wrap items-center justify-between gap-4">
-    <div class="flex items-center gap-3">
-      <span id="connDot" class="w-3 h-3 rounded-full bg-amber-400"></span>
-      <div>
+  <!-- 頂部：房間碼、階段、兩個常用按鈕 -->
+  <header class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800">
+    <div class="flex items-center gap-3 min-w-0">
+      <span id="connDot" class="w-3 h-3 rounded-full bg-amber-400 shrink-0"></span>
+      <div class="min-w-0">
         <div class="flex items-center gap-2 flex-wrap">
-          <h1 class="text-xl font-black text-white">主持人主控台</h1>
-          <span class="px-3 py-0.5 rounded-full bg-sky-500/20 border border-sky-400/40 text-sky-300 font-black tracking-widest text-sm">{{ room_code }}</span>
-          <span id="phaseBadge" class="px-2.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 text-xs font-bold">準備大廳</span>
-          <span id="countdownBadge" class="hidden px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-mono text-xs font-bold"></span>
+          <h1 class="text-lg font-black text-white">主持人主控台</h1>
+          <span class="px-2.5 py-0.5 rounded-lg bg-slate-800 text-white font-black tracking-widest text-sm">{{ room_code }}</span>
+          <span id="phaseBadge" class="px-2.5 py-0.5 rounded-lg bg-sky-500/15 text-sky-300 text-xs font-bold">準備大廳</span>
+          <span id="countdownBadge" class="hidden px-2.5 py-0.5 rounded-lg bg-amber-500/20 text-amber-300 font-mono text-xs font-bold"></span>
         </div>
-        <div id="wordPairBanner" class="text-xs text-slate-400 mt-1">準備大廳：調整設定後即可開始遊戲</div>
+        <div id="wordPairBanner" class="text-xs text-slate-400 mt-0.5"></div>
       </div>
     </div>
-
-    <div class="flex flex-wrap items-center gap-2">
-      <!-- Ollama 暖機狀態與按鈕 -->
-      <button id="warmupBtn" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-slate-200">
-        <span id="warmupSpinner" class="hidden stream-spinner stream-spinner-amber"></span>
-        <span id="warmupText">檢查模型狀態...</span>
-      </button>
-      <button id="copyJoinBtn" type="button" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold">
+    <div class="flex items-center gap-2">
+      <button id="copyJoinBtn" type="button" class="px-3.5 py-2 rounded-xl border border-slate-700 hover:border-sky-400 text-slate-200 text-xs font-bold">
         複製加入連結
       </button>
-      <button id="openProjectorBtn" type="button" class="px-4 py-2 rounded-xl bg-gradient-to-r from-indigo-500 to-fuchsia-500 hover:from-indigo-400 hover:to-fuchsia-400 text-white text-xs font-black shadow">
-        開啟投影大螢幕 ↗
+      <button id="openProjectorBtn" type="button" class="px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-black">
+        開啟投影幕 ↗
       </button>
     </div>
   </header>
 
   <div id="toastBar" class="hidden px-4 py-2.5 rounded-2xl border text-sm font-semibold"></div>
 
-  <!-- AI 推論即時緩衝條（僅在 AI 正在思考生成時出現，含耗時讀秒） -->
+  <!-- AI 推論中（只在 AI 產生發言時出現） -->
   <div id="aiBufferingBar" class="hidden rounded-2xl bg-amber-500/15 border border-amber-400/50 px-4 py-3 flex items-center justify-between gap-3">
     <div class="flex items-center gap-3 text-sm font-bold text-amber-200">
       <span class="stream-spinner stream-spinner-amber"></span>
@@ -53,28 +47,23 @@
   </div>
 
   <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
-    <!-- 左欄：依遊戲進程動態顯示當前可用控制 (5 欄) -->
-    <div class="lg:col-span-5 space-y-5">
-      <!-- 當前階段唯一主操作區（只顯示此刻能按的按鈕） -->
+    <div class="lg:col-span-5 space-y-4">
+      <!-- 現在能按的按鈕（依階段變化） -->
       <section class="rounded-3xl bg-slate-900 border border-slate-800 p-5 space-y-3">
-        <div class="flex items-start justify-between gap-3">
-          <h2 class="text-sm font-black text-amber-300 uppercase tracking-wider shrink-0 whitespace-nowrap">當前階段操作</h2>
+        <div class="flex items-baseline justify-between gap-3">
+          <h2 class="text-base font-black text-white shrink-0">現在要做的事</h2>
           <span id="phaseHintText" class="text-xs text-slate-400 text-right leading-relaxed"></span>
         </div>
-
-        <!-- 依階段動態注入按鈕 -->
         <div id="contextualActions" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5"></div>
-
-        <!-- 緊急救場進階控制（預設收合保持介面簡潔） -->
         <details class="pt-2 border-t border-slate-800/80 text-xs">
           <summary class="cursor-pointer text-slate-500 hover:text-slate-300 font-semibold select-none">
-            展開進階／緊急救場指令
+            緊急指令
           </summary>
           <div class="grid grid-cols-2 gap-2 mt-2.5">
-            <button data-action="START_GUESS_AI" class="host-action-btn py-2 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-fuchsia-300 font-bold">
+            <button data-action="START_GUESS_AI" class="host-action-btn py-2 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold">
               強制進全班猜 AI
             </button>
-            <button data-action="REVEAL" class="host-action-btn py-2 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-sky-300 font-bold">
+            <button data-action="REVEAL" class="host-action-btn py-2 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold">
               強制揭曉答案
             </button>
             <button data-action="RESTART" class="host-action-btn col-span-2 py-2 px-2.5 rounded-xl bg-slate-800 hover:bg-rose-500/30 text-rose-300 font-bold">
@@ -84,40 +73,40 @@
         </details>
       </section>
 
-      <!-- 大廳設定與 QR（開局後自動收合，避免干擾畫面） -->
-      <details id="lobbySetupDetails" open class="rounded-3xl bg-slate-900 border border-slate-800 p-5 space-y-4">
-        <summary class="cursor-pointer text-sm font-black text-sky-300 uppercase tracking-wider select-none flex items-center justify-between">
-          <span>房間設定與掃碼 QR</span>
-          <span id="setupLockBadge" class="text-[11px] font-normal text-slate-400">大廳可修改</span>
+      <!-- 加入與設定：大廳只顯示 QR、目前設定、建議設定；其他收在「進階設定」。開局後自動收合 -->
+      <details id="lobbySetupDetails" open class="rounded-3xl bg-slate-900 border border-slate-800 p-5">
+        <summary class="cursor-pointer select-none flex items-center justify-between">
+          <span class="text-base font-black text-white">加入與設定</span>
+          <span id="setupLockBadge" class="text-xs font-normal text-slate-400">大廳可修改</span>
         </summary>
 
-        <div class="space-y-4 pt-3">
-          <!-- QR Code 與 Tunnel 對外網址 -->
-          <div class="rounded-2xl bg-slate-950/70 border border-slate-800 p-3.5 flex items-center gap-3.5">
-            <img id="qrImg" alt="Join QR Code" class="w-24 h-24 rounded-xl bg-white p-1 shrink-0" />
-            <div class="space-y-2 flex-1 min-w-0">
-              <div id="joinUrlText" class="text-xs text-sky-300 break-all font-mono">載入中...</div>
-              <div class="flex gap-1.5">
-                <input id="publicUrlInput" type="url" placeholder="貼上 cloudflared 網址更新 QR" class="flex-1 min-w-0 px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white" />
-                <button id="updateQrBtn" type="button" class="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold shrink-0">更新</button>
-              </div>
+        <div class="space-y-4 pt-4">
+          <div class="flex items-center gap-4">
+            <img id="qrImg" alt="加入房間的 QR Code" class="w-28 h-28 rounded-xl bg-white p-1 shrink-0" />
+            <div class="min-w-0 space-y-1">
+              <div class="text-xs text-slate-400">手機掃碼，或輸入這個網址加入</div>
+              <div id="joinUrlText" class="text-sm text-sky-300 break-all font-mono">載入中...</div>
             </div>
           </div>
 
-          <form id="configForm" class="space-y-3 text-xs">
-            <div class="rounded-2xl bg-gradient-to-r from-amber-500/15 via-fuchsia-500/15 to-sky-500/15 border border-amber-400/40 p-3 space-y-1.5">
-              <button
-                id="applyDemoPresetBtn"
-                type="button"
-                class="w-full py-2 px-3 rounded-xl bg-gradient-to-r from-amber-400 to-fuchsia-400 hover:from-amber-300 hover:to-fuchsia-300 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 font-black text-xs shadow transition"
-              >
-                一鍵套用課堂 6 人 Demo 建議設定
-              </button>
-              <p class="text-[11px] text-amber-200/90 text-center">
-                6 人、2 AI、1 臥底、保證 AI 臥底、積極說謊型（90%）
-              </p>
-            </div>
+          <div class="rounded-2xl bg-slate-950/60 border border-slate-800 p-3.5 space-y-2.5">
+            <div class="text-xs text-slate-400">目前設定</div>
+            <div id="cfgSummary" class="text-sm font-bold text-white leading-relaxed">載入中...</div>
+            <button
+              id="applyDemoPresetBtn"
+              type="button"
+              class="w-full py-2.5 px-3 rounded-xl border border-sky-400/60 bg-sky-500/10 hover:bg-sky-500/20 disabled:opacity-40 disabled:cursor-not-allowed text-sky-300 font-black text-sm transition"
+            >
+              套用建議設定：6 人、2 AI、1 臥底、積極說謊
+            </button>
+          </div>
 
+          <details id="advancedSettings" class="rounded-2xl border border-slate-800">
+            <summary class="cursor-pointer px-3.5 py-2.5 text-sm font-bold text-slate-300 select-none">
+              進階設定（人數、詞組、模型、外網網址）
+            </summary>
+            <div class="px-3.5 pb-3.5 pt-1 space-y-4">
+          <form id="configForm" class="space-y-3 text-xs">
             <div class="grid grid-cols-3 gap-2">
               <div>
                 <label class="block text-slate-400 mb-1">總玩家數</label>
@@ -220,23 +209,41 @@
               套用設定
             </button>
           </form>
+
+              <div class="pt-3 border-t border-slate-800 space-y-1.5 text-xs">
+                <label for="publicUrlInput" class="block text-slate-400">外網網址（用 cloudflared 時才需要，會更新 QR Code）</label>
+                <div class="flex gap-1.5">
+                  <input id="publicUrlInput" type="url" placeholder="貼上 https://….trycloudflare.com" class="flex-1 min-w-0 px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-700 text-white" />
+                  <button id="updateQrBtn" type="button" class="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 font-bold shrink-0">更新</button>
+                </div>
+              </div>
+
+              <div class="pt-3 border-t border-slate-800 flex items-center justify-between gap-2 text-xs">
+                <span class="text-slate-400">本機 Ollama 模型（用 Ollama 時才需要）</span>
+                <button id="warmupBtn" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 font-bold text-slate-200">
+                  <span id="warmupSpinner" class="hidden stream-spinner stream-spinner-amber"></span>
+                  <span id="warmupText">檢查模型狀態...</span>
+                </button>
+              </div>
+            </div>
+          </details>
         </div>
       </details>
     </div>
 
-    <!-- 右欄：上帝視角玩家名單 + 即時發言與思考鏈監控 (7 欄) -->
-    <div class="lg:col-span-7 space-y-5">
+    <!-- 右欄：玩家名單；開局後才出現即時發言 -->
+    <div class="lg:col-span-7 space-y-4">
       <section class="rounded-3xl bg-slate-900 border border-slate-800 p-5 space-y-3">
         <div class="flex items-center justify-between">
-          <h2 class="text-sm font-black text-fuchsia-300 uppercase tracking-wider">場上玩家上帝視角</h2>
+          <h2 class="text-base font-black text-white">玩家（只有主持人看得到身分）</h2>
           <span id="rosterSummary" class="text-xs text-slate-400"></span>
         </div>
         <div id="hostPlayersGrid" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5"></div>
       </section>
 
-      <section class="rounded-3xl bg-slate-900 border border-slate-800 p-5 space-y-3">
+      <section id="liveFeedSection" class="rounded-3xl bg-slate-900 border border-slate-800 p-5 space-y-3">
         <div class="flex items-center justify-between">
-          <h2 class="text-sm font-black text-emerald-300 uppercase tracking-wider">即時發言、AI 思考鏈與說謊分數</h2>
+          <h2 class="text-base font-black text-white">即時發言與評審分數</h2>
           <span id="guessProgressBadge" class="text-xs text-slate-400"></span>
         </div>
         <div id="liveFeed" class="space-y-3 max-h-[540px] overflow-y-auto pr-1"></div>
