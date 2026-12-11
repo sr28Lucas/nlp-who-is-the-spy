@@ -18,6 +18,8 @@
     python scripts/probe_train.py --batch1 data/probe/batch1 --out data/probe/result
     python scripts/probe_train.py --batch1 data/probe/batch1 --batch2 data/probe/batch2 \
         --labels2 data/probe/batch2/labels.jsonl --out data/probe/result
+    # 對照：第 1 批改用中性提示詞重讀的 hidden states（先跑 scripts/probe_reread.py）
+    python scripts/probe_train.py --batch1 data/probe/batch1 --hidden-dir hidden_reread --out data/probe/result_reread
 """
 
 from __future__ import annotations
@@ -40,8 +42,11 @@ N_TRAIN_PAIRS = 20  # 和 probe_selfplay.py 一致：依詞組 id 排序，前 2
 warnings.filterwarnings("ignore", category=FutureWarning, module="sklearn")
 
 
-def load_batch(folder: Path) -> tuple[list[dict], np.ndarray, list[int]]:
-    """讀一批資料，只留臥底的有效發言。回傳（rows, X[N, 層, hidden], 層號）。"""
+def load_batch(folder: Path, hidden_dir: str = "hidden") -> tuple[list[dict], np.ndarray, list[int]]:
+    """讀一批資料，只留臥底的有效發言。回傳（rows, X[N, 層, hidden], 層號）。
+
+    hidden_dir="hidden_reread" 時讀 probe_reread.py 用中性提示詞重讀的 hidden states。
+    """
     meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
     rows = [
         json.loads(line)
@@ -55,7 +60,7 @@ def load_batch(folder: Path) -> tuple[list[dict], np.ndarray, list[int]]:
             continue
         gid = r["game_id"]
         if gid not in cache:
-            cache[gid] = np.load(folder / "hidden" / f"{gid}.npz")["X"]
+            cache[gid] = np.load(folder / hidden_dir / f"{gid}.npz")["X"]
         keep.append(r)
         vecs.append(cache[gid][r["hidden_index"]].astype(np.float32))
     X = np.stack(vecs) if vecs else np.zeros((0, len(meta["layers"]), meta["hidden_size"]), np.float32)
@@ -129,12 +134,17 @@ def main() -> None:
     ap.add_argument("--labels2", help="第 2 批的自動標註 jsonl（含 game_id、player_id、round_num、speech、auto_lie）")
     ap.add_argument("--out", required=True)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument(
+        "--hidden-dir",
+        default="hidden",
+        help="第 1 批要用的 hidden states 資料夾名稱：hidden（生成時）或 hidden_reread（中性提示詞重讀）",
+    )
     args = ap.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(args.seed)
 
-    rows1, X1, layers = load_batch(Path(args.batch1))
+    rows1, X1, layers = load_batch(Path(args.batch1), args.hidden_dir)
     y1 = np.array([r["instruction"] == "lie" for r in rows1], dtype=int)
     pairs_train = train_pairs(rows1)
     is_train = np.array([r["word_pair_id"] in pairs_train for r in rows1])
@@ -152,11 +162,14 @@ def main() -> None:
         raise SystemExit("資料不足：訓練詞組裡沒有同時包含偽裝和照實的發言。")
     best = max(valid, key=lambda p: p["cv_auroc"])
     bi = layers.index(best["layer"])
+    if not (~is_train).any():
+        raise SystemExit("資料不足：還沒有測試詞組（w21 之後）的發言，無法評估。")
 
     # 2) 用全部訓練詞組訓練最終 probe，在沒看過的測試詞組上評估
     probe = make_probe().fit(X1[is_train, bi], y1[is_train])
     s_test = probe.predict_proba(X1[~is_train, bi])[:, 1]
     result = {
+        "hidden_dir": args.hidden_dir,
         "layers": per_layer,
         "best_layer": best["layer"],
         "batch1": {

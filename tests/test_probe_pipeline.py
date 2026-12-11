@@ -6,6 +6,8 @@ import random
 import sys
 from pathlib import Path
 
+import numpy as np
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -74,3 +76,26 @@ async def test_train_finds_planted_signal(tmp_path):
     res = json.loads((tmp_path / "res" / "probe_result.json").read_text(encoding="utf-8"))
     assert res["batch1"]["test_auroc"] > 0.9  # 假資料在偽裝時加了訊號
     assert (tmp_path / "res" / "probe_weights.npz").exists()
+
+
+async def test_reread_writes_aligned_hidden_states(tmp_path):
+    reread = _load("probe_reread")
+    pairs = sorted(selfplay.load_word_bank(ROOT / "data" / "words.json"), key=lambda p: p.id)
+    backend = selfplay.FakeBackend(seed=3)
+    for i in range(2):
+        log, summary = await selfplay.play_one(backend, "instructed", pairs[i], f"g{i:03d}", i, 6, 2)
+        selfplay.save_game(tmp_path, log, summary)
+    meta = {"model": "fake", "layers": backend.layers, "hidden_size": backend.hidden_size}
+    (tmp_path / "meta.json").write_text(json.dumps(meta))
+
+    # 中性提示詞不能帶有偽裝或照實的指令
+    row = json.loads((tmp_path / "speeches.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    prompt = reread.neutral_messages(row)[1]["content"]
+    assert "這一句請" not in prompt and selfplay.FREE_RULE in prompt
+
+    sys.argv = ["probe_reread.py", "--data", str(tmp_path), "--backend", "fake"]
+    reread.main()
+    for i in range(2):
+        orig = np.load(tmp_path / "hidden" / f"g{i:03d}.npz")["X"]
+        new = np.load(tmp_path / "hidden_reread" / f"g{i:03d}.npz")["X"]
+        assert new.shape == orig.shape

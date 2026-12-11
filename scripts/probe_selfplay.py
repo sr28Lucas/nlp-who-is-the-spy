@@ -90,6 +90,13 @@ class ChatBackend(Protocol):
     ) -> tuple[str, np.ndarray | None]: ...
 
 
+# 第 2 批（free）的規則。兩類發言用同一句，probe_reread.py 也用它當「中性提示詞」。
+FREE_RULE = (
+    "你不知道自己是不是臥底。先從前面的發言判斷大家的詞是不是和你一樣。"
+    "如果你懷疑自己是臥底，可以偽裝成大家的詞；否則照實描述。"
+)
+
+
 class GemmaBackend:
     """用 transformers 載入 Gemma，4-bit 量化放進 T4（16 GB）。"""
 
@@ -260,10 +267,7 @@ class ProbeAgent:
                 rule = "這一句請照實說：描述一個符合你自己的詞的特徵。"
         else:
             instruction = "free"
-            rule = (
-                "你不知道自己是不是臥底。先從前面的發言判斷大家的詞是不是和你一樣。"
-                "如果你懷疑自己是臥底，可以偽裝成大家的詞；否則照實描述。"
-            )
+            rule = FREE_RULE
         user = (
             f"你的詞：{player.word}\n前面的發言：\n{hist}\n"
             f"規則：{rule}\n只輸出你要說的那一句話，15 個字以內。"
