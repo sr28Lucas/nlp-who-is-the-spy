@@ -1,14 +1,14 @@
 /* 自訂動畫、高光特效與大螢幕輔助樣式 */
 
 @keyframes pulseRing {
-  0% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.55); }
-  70% { box-shadow: 0 0 0 12px rgba(56, 189, 248, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0); }
+  0% { box-shadow: 0 0 0 0 rgba(255, 122, 77, 0.55); }
+  70% { box-shadow: 0 0 0 12px rgba(255, 122, 77, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(255, 122, 77, 0); }
 }
 
 .speaker-highlight {
   animation: pulseRing 1.8s infinite;
-  border-color: rgb(56, 189, 248) !important;
+  border-color: rgb(255, 122, 77) !important;
 }
 
 @keyframes typingBounce {
@@ -21,7 +21,7 @@
   width: 6px;
   height: 6px;
   border-radius: 9999px;
-  background-color: #38bdf8;
+  background-color: #ff7a4d;
   animation: typingBounce 1.2s infinite ease-in-out;
 }
 .typing-dot:nth-child(2) { animation-delay: 0.15s; }
@@ -37,8 +37,8 @@
   width: 16px;
   height: 16px;
   border-radius: 9999px;
-  border: 2.5px solid rgba(56, 189, 248, 0.25);
-  border-top-color: rgb(56, 189, 248);
+  border: 2.5px solid rgba(255, 122, 77, 0.25);
+  border-top-color: rgb(255, 122, 77);
   animation: streamSpin 0.8s linear infinite;
   display: inline-block;
   flex-shrink: 0;
@@ -83,9 +83,9 @@
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: rgba(15, 23, 42, 0.4);
+  background: rgba(21, 19, 29, 0.4);
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(100, 116, 139, 0.5);
+  background: rgba(118, 111, 134, 0.5);
   border-radius: 9999px;
 }

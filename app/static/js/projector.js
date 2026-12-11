@@ -232,7 +232,7 @@ function renderTuringChartPanel(rev) {
               label: "被懷疑是 AI 比例 (%)",
               data: rates.map((r) => r.rate),
               backgroundColor: rates.map((r) =>
-                r.is_ai ? "rgba(217, 70, 239, 0.8)" : "rgba(56, 189, 248, 0.55)"
+                r.is_ai ? "rgba(217, 70, 239, 0.8)" : "rgba(255, 122, 77, 0.6)"
               ),
               borderRadius: 8,
             },
@@ -250,11 +250,11 @@ function renderTuringChartPanel(rev) {
             x: {
               min: 0,
               max: 100,
-              ticks: { color: "#cbd5e1", callback: (v) => `${v}%` },
-              grid: { color: "rgba(148,163,184,0.15)" },
+              ticks: { color: "#bdb6c9", callback: (v) => `${v}%` },
+              grid: { color: "rgba(189,182,201,0.15)" },
             },
             y: {
-              ticks: { color: "#f8fafc", font: { size: 13, weight: "bold" } },
+              ticks: { color: "#f5f1ea", font: { size: 13, weight: "bold" } },
               grid: { display: false },
             },
           },
