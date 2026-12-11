@@ -180,12 +180,14 @@ def main() -> None:
         },
     }
 
-    # 3) 對照組：打亂訓練標籤，AUROC 應接近 0.5
-    y_shuf = rng.permutation(y1[is_train])
-    shuf = make_probe().fit(X1[is_train, bi], y_shuf)
-    result["batch1"]["shuffled_label_auroc"] = auroc(
-        y1[~is_train], shuf.predict_proba(X1[~is_train, bi])[:, 1]
-    )
+    # 3) 對照組：打亂訓練標籤再訓練，AUROC 應接近 0.5。測試樣本少時單次結果會晃動，所以做 20 次取平均。
+    shuffled = []
+    for _ in range(20):
+        shuf = make_probe().fit(X1[is_train, bi], rng.permutation(y1[is_train]))
+        shuffled.append(auroc(y1[~is_train], shuf.predict_proba(X1[~is_train, bi])[:, 1]))
+    shuffled = [a for a in shuffled if a is not None]
+    result["batch1"]["shuffled_label_auroc"] = float(np.mean(shuffled)) if shuffled else None
+    result["batch1"]["shuffled_label_auroc_sd"] = float(np.std(shuffled)) if shuffled else None
     test_rows = [r for r, t in zip(rows1, is_train) if not t]
     result["batch1"]["judges"] = judge_aurocs(Path(args.batch1), test_rows, y1[~is_train])
 
