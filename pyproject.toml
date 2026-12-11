@@ -26,6 +26,7 @@ dev = [
 ]
 # Hidden-state probe 實驗：本機訓練與評估用。GPU 端（Colab）另外安裝 torch、transformers、bitsandbytes。
 probe = [
+    "matplotlib>=3.8",
     "numpy>=2.0",
     "scikit-learn>=1.5",
 ]
