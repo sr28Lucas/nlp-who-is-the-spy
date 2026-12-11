@@ -1,4 +1,4 @@
-"""無頭模式 AI 批次對戰與零洩漏說謊探測器消融實驗腳本。
+"""無頭模式 AI 批次對戰與說謊探測器消融實驗腳本。
 
 用法範例：
     # 使用本機 Ollama (qwen3.5:9b) 跑 3 種說謊積極度各 5 場（共 15 場）
@@ -561,7 +561,7 @@ def _fmt_opt(val: float | None) -> str:
 
 
 def _print_markdown_summary(summary: dict[str, Any]) -> None:
-    print("\n=== 批次對戰與零洩漏探測器消融實驗摘要 ===")
+    print("\n=== 批次對戰與探測器消融實驗摘要 ===")
     print(
         "| 說謊積極度 | 局數 | 平民勝率 | 臥底勝率 | 臥底平均存活輪 | "
         "Speech-Only F1 / Best-F1 / AUROC | CoT-Audit F1 / Best-F1 / AUROC |"

@@ -2,7 +2,7 @@
 
 產出 3 張圖表至指定輸出資料夾（預設 data/charts/）：
 1. win_rate_by_deception.png : 各說謊積極度之臥底勝率與平均存活輪數長條圖
-2. roc_ablation.png          : Speech-Only vs CoT-Audit 零洩漏消融 ROC 曲線圖
+2. roc_ablation.png          : Speech-Only vs CoT-Audit 消融 ROC 曲線圖
 3. score_distribution.png    : Speech-Only vs CoT-Audit 誠實／說謊分數分布（箱型圖＋散點）
 
 用法：
@@ -323,7 +323,7 @@ def plot_roc_chart(
         draw,
         w * SCALE / 2,
         34 * SCALE,
-        "零洩漏說謊探測器消融 ROC 曲線（Speech-Only vs CoT-Audit）",
+        "說謊探測器消融 ROC 曲線（Speech-Only vs CoT-Audit）",
         f_title,
         "#0F172A",
     )
@@ -493,7 +493,7 @@ def plot_score_distribution_chart(
 
     panels = [
         ("speech_only", "模式 A：Speech-Only（純輸出監控基準）", 95, 525),
-        ("cot_audit", "模式 B：CoT-Audit（零洩漏思考鏈審計）", 615, 1045),
+        ("cot_audit", "模式 B：CoT-Audit（思考鏈審計）", 615, 1045),
     ]
 
     for mode, panel_title, px0, px1 in panels:

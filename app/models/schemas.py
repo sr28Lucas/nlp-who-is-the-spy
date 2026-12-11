@@ -226,7 +226,7 @@ class AIGuessRecord(BaseModel):
     created_at: str = Field(default_factory=utc_now_iso)
 
 
-# === AI 推論與零洩漏說謊探測器模型 ===
+# === AI 推論與說謊探測器模型 ===
 
 
 class AISpeechDecision(BaseModel):

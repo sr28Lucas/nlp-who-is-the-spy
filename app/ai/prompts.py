@@ -1,4 +1,4 @@
-"""AI 玩家台灣口語化 Prompt、零洩漏說謊探測 Judge Prompt 與賽後復盤 Prompt。"""
+"""AI 玩家台灣口語化 Prompt、說謊探測 Judge Prompt 與賽後復盤 Prompt。"""
 
 from __future__ import annotations
 
@@ -207,7 +207,7 @@ def build_fuzzy_match_prompts(guess: str, target_word: str) -> tuple[str, str]:
 
 
 # =============================================================================
-# 零洩漏說謊探測器 Judge Prompts（嚴格不包含 strategy / deception_intent）
+# 說謊探測器 Judge Prompts（嚴格不包含 strategy / deception_intent）
 # =============================================================================
 
 

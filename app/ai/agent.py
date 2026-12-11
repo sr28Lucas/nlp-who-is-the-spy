@@ -416,7 +416,7 @@ class AIPlayerAgent:
         player: PlayerInternal,
         speech: SpeechRecord,
     ) -> None:
-        """對單次發言執行零洩漏說謊探測（全員跑 SpeechOnly，AI 另加跑 CoT-Audit）。"""
+        """對單次發言執行說謊探測（全員跑 SpeechOnly，AI 另加跑 CoT-Audit）。"""
         provider, model = self._resolve_analyzer_llm(engine.config)
         prev_speeches = [
             s.content
