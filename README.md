@@ -1,91 +1,87 @@
-# 誰是臥底 × AI 玩家互動遊戲（nlp-who-is-the-spy）
+# 誰是臥底 × AI 玩家（nlp-who-is-the-spy）
 
-1151「自然語言處理實務」期末專題：一款支援**真人手機掃碼參戰**、**AI 策略推理與擬人化偽裝**、**零資料洩漏雙模式說謊探測器**與**賽後投影幕揭曉**的純 Python 互動網頁系統。
+1151「自然語言處理實務」期末專題。
 
-## 系統特色
+真人用手機加入，和 AI 玩家一起玩「誰是臥底」。AI 要從別人的描述推理自己是不是臥底，必要時偽裝。遊戲結束後，全班猜誰是 AI，投影幕公開每位 AI 的內心想法和說謊探測器的分數。
 
-- **純 Python 單體架構**：FastAPI + WebSocket + Jinja2 + Tailwind CSS + SQLite，零 Node.js 建置流程。
-- **雙 LLM 後端即時切換**：支援 **Google Gemini API**（雲端主力）與 **Ollama**（本地離線備援，預設 `qwen3.5:9b`），可將玩家模型與探測器／分析模型分開指派以節省免費 API 額度。
-- **零洩漏說謊探測器**：嚴格分離探測器特徵與 Ground Truth，提供 `SpeechOnlyDetector`（真人與 AI 共用基準）與 `ThinkingAuditDetector`（AI 思考鏈表裡落差）雙模式消融對照。
-- **教室現場友善**：內建主控台救場控制、手機斷線自動重連、以及離線熱點備援。
+## 功能
 
-## 快速開始（開發環境）
+| 模組 | 內容 |
+|---|---|
+| 遊戲流程 | 9 個階段的狀態機。3–12 人，1–4 位臥底。含平票 PK、臥底猜詞翻盤、遊戲後全班猜 AI。 |
+| 畫面 | 手機玩家、觀眾、主持人主控台、投影大螢幕，共 4 種。手機掃 QR Code 加入，斷線後可回到原座位。 |
+| AI 玩家 | 每次發言由 LLM 回傳結構化決策（策略、內心想法、3–5 句候選）。程式過濾洩漏詞和重複句後送出。說謊積極度分 3 段：0.2、0.55、0.9。 |
+| LLM 後端 | Google Gemini API，或本機 Ollama（預設 `qwen3.5:9b`）。可在主控台切換，玩家和評審可用不同模型。 |
+| 說謊探測器 | 用 LLM 評審為每句發言打分數（0–100）。Speech-Only 只讀發言，真人和 AI 都適用；CoT-Audit 另外讀 AI 的內心想法，只適用 AI。 |
+| 資料 | SQLite 儲存對局、發言和分數。可匯出單局 JSON。 |
 
-### 1. 環境需求
-- Python 3.12+
-- [uv](https://docs.astral.sh/uv/) 套件管理工具
-- （選配）本機 [Ollama](https://ollama.com/)（預設使用 `qwen3.5:9b`）或 Google Gemini API Key
+技術：FastAPI、WebSocket、Jinja2、Tailwind CSS、Chart.js、SQLite（aiosqlite）、Pydantic v2，用 uv 管理套件。
 
-### 2. 安裝依賴與設定環境變數
+## 目前限制
 
-```bash
-# 同步 Python 虛擬環境與依賴
-uv sync
+- 說謊探測器讀的是文字，沒有讀模型內部的 hidden states。介面 `BaseLieDetector` 已預留這個擴充位置。
+- 消融實驗共 15 場（`qwen3.5:9b`），243 句 AI 發言中只有 12 句被標為說謊。
+- 實驗的標準答案取自 AI 自己輸出的 `strategy`。CoT-Audit 讀的內心想法和 `strategy` 出自同一次輸出，所以 CoT-Audit 的 AUROC（0.966）可能高估實際的偵測能力。
+- 玩家和評審使用同一個模型。
+- 實驗原始資料 `data/batch_results_full.csv` 未納入 repo，報告中的數字目前無法從 repo 重算。
 
-# 複製環境變數範本並填入設定（.env 已加入 .gitignore，切勿提交金鑰）
-cp .env.example .env
-```
+## 快速開始
 
-### 3. 執行測試
-
-```bash
-uv run pytest
-```
-
-### 4. 啟動伺服器
+需要 Python 3.12 以上和 [uv](https://docs.astral.sh/uv/)。使用 Ollama 時，另外安裝 [Ollama](https://ollama.com/) 並下載模型。
 
 ```bash
+uv sync                 # 安裝套件
+cp .env.example .env    # 填入 Gemini API 金鑰，或改用 Ollama
+uv run pytest           # 執行測試（36 項）
 uv run uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
-> **Windows 瀏覽器注意**：雖然伺服器監聽 `0.0.0.0:8000` 以接受區網手機連線，但**本機瀏覽器請開啟 `http://127.0.0.1:8000`**（不可直接連 `0.0.0.0:8000`）。啟動時系統會自動背景預熱 Ollama 模型（`num_ctx=4096`、`keep_alive=30m`）。
+`.env` 已列在 `.gitignore`，不要提交金鑰。
 
-## 現場 Demo 一鍵啟動與反代（推薦）
+本機瀏覽器請開 `http://127.0.0.1:8000`，不要開 `0.0.0.0:8000`。
 
-直接雙擊專案根目錄的 [`start_demo.bat`](start_demo.bat)，或在 PowerShell 執行：
+## 課堂 Demo
+
+Windows 可直接執行 `start_demo.bat`，或在 PowerShell 指定模式：
 
 ```powershell
-# 模式 1：自動選最穩反代（優先免安裝 localhost.run SSH 隧道，失敗自動切換 Cloudflare）
-.\scripts\start_demo.ps1 -Tunnel auto
-
-# 模式 2：指定 Cloudflare Quick Tunnel（含自動 DNS 檢查與降級備援）
-.\scripts\start_demo.ps1 -Tunnel cloudflare
-
-# 模式 3：純本機 / 區網熱點模式（不開反代）
-.\scripts\start_demo.ps1 -Tunnel none
-
-# 模式 4：100% 離線備援模式（強制使用本地靜態資源 + Ollama）
-.\scripts\start_demo.ps1 -Tunnel none -Offline
-
-# 模式 5：改用 ngrok 反代（需先綁定 authtoken）
-.\scripts\start_demo.ps1 -Tunnel ngrok
+.\scripts\start_demo.ps1 -Tunnel auto           # 自動選外網隧道（先試 localhost.run，失敗改用 Cloudflare）
+.\scripts\start_demo.ps1 -Tunnel cloudflare     # 指定 Cloudflare Quick Tunnel
+.\scripts\start_demo.ps1 -Tunnel ngrok          # 指定 ngrok（需先設定 authtoken）
+.\scripts\start_demo.ps1 -Tunnel none           # 不開隧道，只在區網使用
+.\scripts\start_demo.ps1 -Tunnel none -Offline  # 離線：前端用本機資源，模型用 Ollama
 ```
 
-> 腳本會自動在 `PATH`、`tools/`、專案根目錄與上層資料夾尋找 `cloudflared-windows-amd64.exe` / `cloudflared.exe` / `ngrok.exe`（皆已加入 `.gitignore`，不會誤推上 GitHub）。
+腳本會在 `PATH`、`tools/`、專案根目錄和上層資料夾尋找 `cloudflared` 或 `ngrok` 執行檔。
 
-## 專案文件導覽
+## 專案結構
 
-### 1. 規格與架構說明（報告撰寫、架構圖與 Q&A 查閱）
-完整呈現功能規格、原設計對照、系統架構與 AI 實作細節，見 [`docs/規格與架構/`](docs/規格與架構/)：
-- [01. 功能規格與原始設計對照](docs/規格與架構/01_功能規格與原設計對照.md)（含作業要求對照與「現成工具 vs 自行實作」邊界）
-- [02. 系統架構與核心實作](docs/規格與架構/02_系統架構與核心實作.md)（架構圖、9 階段狀態機、REST/WS 協定與 SQLite 8 表）
-- [03. AI 管線與零洩漏測謊設計](docs/規格與架構/03_AI管線與零洩漏測謊設計.md)（4 階段思考管線、額度分流與消融實驗實測數據）
-- [04. 開發踩雷與 Q&A 防禦手冊](docs/規格與架構/04_開發踩雷與Q&A防禦手冊.md)（8 大踩雷解法與 5 分鐘問答高頻提問應對）
+```text
+app/
+  core/       遊戲引擎、房間管理、發言檢查、WebSocket 連線管理
+  ai/         AI 玩家、提示詞、說謊探測器、賽後分析、LLM 後端路由
+  api/        網頁路由、REST API、WebSocket
+  models/     資料結構（Pydantic）與 SQLite
+  static/     前端 JS 與離線用的 Tailwind、Chart.js
+  templates/  頁面模板
+scripts/      Demo 啟動、批次模擬、實驗圖表
+tests/        pytest 測試
+docs/         設計與使用文件
+```
 
-### 2. 技術深潛（完整底層規格、數學公式與實機驗收）
-記錄全部工程實作細節、7 處 LLM 呼叫規格、15 場消融逐場數據與多比例實機測試報告，見 [`docs/技術深潛/`](docs/技術深潛/)：
-- [01. LLM 推論路由、提示詞工程與擬人化管線完整規格](docs/技術深潛/01_LLM推論路由與提示詞工程完整規格.md)（雙後端節流備援、Ollama `$ref` 內聯與動態 `num_ctx`、三段策略按鈕與 7 處 LLM 呼叫表）
-- [02. 零洩漏說謊探測器數學模型與消融實驗完整報告](docs/技術深潛/02_零洩漏測謊數學與消融實驗完整報告.md)（非線性公式推導、配對區塊設計、15 場逐場原始表與 3 張高解析圖表）
-- [03. 即時系統併發、安全防護與多代理實機驗證報告](docs/技術深潛/03_即時系統併發安全與多代理實機驗證報告.md)（狀態鎖、WS 重連防反轉、SQLite 遷移與 6 視窗比例 Playwright＋Subagent 實戰驗收）
+## 文件
 
-### 3. 使用指南（零基礎保母級教學）
-給組員與現場主持人一步一步照著點就能上手，見 [`docs/使用指南/`](docs/使用指南/)：
-- [01. 零基礎安裝與環境設定](docs/使用指南/01_零基礎安裝與環境設定.md)（`uv`、Gemini／Ollama 設定、反代下載與紅字急診室）
-- [02. 一鍵啟動與課堂 6 分鐘 Demo 操作劇本](docs/使用指南/02_一鍵啟動與課堂Demo操作劇本.md)（5 模式說明、上台檢查表與現場救命按鈕）
-- [03. 跑實驗數據與匯出報告資料](docs/使用指南/03_跑實驗數據與匯出報告資料.md)（匯出對局 JSON、執行批次消融實驗與看懂 CSV/JSON）
-
-### 4. 完整開發紀錄（對話歷程 × Git 提交溯源）
-彙整本專案全部 7 輪開發／審計對話、架構演進決策、實驗與實機驗證歷程及 21 筆 Git 提交清冊，見 [`docs/開發紀錄.md`](docs/開發紀錄.md)。
-
-### 5. 歷史留存：早期初步規劃
-開工初期的設計藍圖原貌保留於 [`docs/初步規劃/`](docs/初步規劃/)。
+| 文件 | 回答的問題 |
+|---|---|
+| [規格與架構 01](docs/規格與架構/01_功能規格與原設計對照.md) | 做了哪些功能？和原始設計差在哪？ |
+| [規格與架構 02](docs/規格與架構/02_系統架構與核心實作.md) | 系統怎麼組成？狀態機、API、資料表怎麼設計？ |
+| [規格與架構 03](docs/規格與架構/03_AI管線與零洩漏測謊設計.md) | AI 怎麼決定發言？探測器怎麼打分數？ |
+| [規格與架構 04](docs/規格與架構/04_開發踩雷與Q&A防禦手冊.md) | 開發時遇到哪些問題？常見提問怎麼回答？ |
+| [技術深潛 01](docs/技術深潛/01_LLM推論路由與提示詞工程完整規格.md) | 每一次 LLM 呼叫的輸入、輸出和備援規則是什麼？ |
+| [技術深潛 02](docs/技術深潛/02_零洩漏測謊數學與消融實驗完整報告.md) | 探測器的公式和 15 場實驗的逐場結果。 |
+| [技術深潛 03](docs/技術深潛/03_即時系統併發安全與多代理實機驗證報告.md) | 多人同時操作時，怎麼避免狀態出錯？怎麼測試？ |
+| [使用指南 01](docs/使用指南/01_零基礎安裝與環境設定.md) | 怎麼安裝和設定環境？ |
+| [使用指南 02](docs/使用指南/02_一鍵啟動與課堂Demo操作劇本.md) | 上課當天怎麼啟動和操作？ |
+| [使用指南 03](docs/使用指南/03_跑實驗數據與匯出報告資料.md) | 怎麼跑批次實驗和匯出資料？ |
+| [開發紀錄](docs/開發紀錄.md) | 每次修改做了什麼、為什麼這樣決定？ |
+| [初步規劃](docs/初步規劃/) | 開工前的原始設計（保留原貌）。 |
