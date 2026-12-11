@@ -6,9 +6,18 @@
 <title>probe 離線重播 · 誰是臥底 × AI</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
+<script>
+/* 和遊戲其他頁面一樣：預設米白，可切換夜色（記在 localStorage）。3D 圓桌固定夜色 */
+(function () {
+  let t = "day";
+  try { const v = localStorage.getItem("spy-theme:replay"); if (v === "day" || v === "night") t = v; } catch (e) { /* 不能用 localStorage 就用預設 */ }
+  document.documentElement.dataset.theme = t;
+})();
+</script>
 <style>
-/* 和投影幕同一套夜色：夜色底、珊瑚橘強調、綠絨點綴 */
-:root{--bg:#15131d;--panel:#1e1a28;--line:#3c3649;--ink:#f5f1ea;--mut:#bdb6c9;--acc:#ff7a4d;--felt:#2f9479;--gold:#e0b04f}
+/* 米白（預設）：米白底、珊瑚橘強調；夜色：和 3D 圓桌同一套 */
+:root{--bg:#fff4e6;--panel:#fffaf3;--line:#eadfce;--ink:#2b2d42;--mut:#5c5f73;--acc:#ff7a4d;--acc-ink:#b8401a;--felt:#1e7a62;--gold:#a86b00;--track:#efe6d8;--cur:#ffe9d6}
+html[data-theme="night"]{--bg:#15131d;--panel:#1e1a28;--line:#3c3649;--ink:#f5f1ea;--mut:#bdb6c9;--acc:#ff7a4d;--acc-ink:#ff8c62;--felt:#2f9479;--gold:#e0b04f;--track:#2a2535;--cur:#2a2535}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans TC",system-ui,sans-serif}
 button,select{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:10px;min-height:40px;padding:0 14px;cursor:pointer}
@@ -31,27 +40,28 @@ main{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:16px;
 .who img{width:40px;height:40px;border-radius:999px;background:rgba(255,255,255,.75)}
 .who b{color:var(--ink);font-size:17px}
 .say{font-size:26px;font-weight:700;line-height:1.35;margin:10px 0 14px}
-.meter{position:relative;height:16px;border-radius:999px;background:#2a2535;overflow:hidden}
+.meter{position:relative;height:16px;border-radius:999px;background:var(--track);overflow:hidden}
 .meter i{position:absolute;inset:0 auto 0 0;background:var(--acc);border-radius:999px;transition:width .4s}
 .meter .th{position:absolute;top:-4px;bottom:-4px;left:50%;width:2px;background:var(--ink);opacity:.7}
 .mrow{display:flex;justify-content:space-between;align-items:baseline;margin:12px 0 6px}
-.mrow .v{font-size:40px;font-weight:900;color:var(--acc);font-variant-numeric:tabular-nums}
+.mrow .v{font-size:40px;font-weight:900;color:var(--acc-ink);font-variant-numeric:tabular-nums}
 .mrow .l{color:var(--mut);font-size:14px}
 .verdict{font-weight:700}
 .ans{margin-top:14px;border-top:1px dashed var(--line);padding-top:12px;display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:15px}
 .ans dt{color:var(--mut)}.ans dd{margin:0;font-weight:700}
 .res{margin-top:10px;font-weight:900;font-size:18px}
-.res.hit{color:var(--felt)}.res.miss,.res.fa{color:var(--acc)}.res.ok{color:var(--mut)}
+.res.hit{color:var(--felt)}.res.miss,.res.fa{color:var(--acc-ink)}.res.ok{color:var(--mut)}
 .hidden-ans .ans,.hidden-ans .res{visibility:hidden}
 .sum{margin-top:12px;font-size:14px;color:var(--mut)}.sum b{color:var(--ink)}
 .tl{margin-top:12px;max-height:300px;overflow:auto;border-top:1px solid var(--line)}
 .tl button{display:grid;grid-template-columns:28px minmax(0,1fr) 64px 18px;gap:8px;align-items:center;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;background:transparent;min-height:42px;padding:4px 6px;font-size:14px}
-.tl button.cur{background:#2a2535}
+.tl button.cur{background:var(--cur)}
 .tl img{width:24px;height:24px;border-radius:999px;background:rgba(255,255,255,.75)}
 .tl .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.tl .b{height:8px;border-radius:999px;background:#2a2535;position:relative}.tl .b i{position:absolute;inset:0 auto 0 0;background:var(--acc);border-radius:999px}
+.tl .b{height:8px;border-radius:999px;background:var(--track);position:relative}.tl .b i{position:absolute;inset:0 auto 0 0;background:var(--acc);border-radius:999px}
 .tl .b.dim i{background:var(--mut)}
-.tl .m{font-weight:900;text-align:center}.tl .m.lie{color:var(--acc)}
+.tl .m{font-weight:900;text-align:center}.tl .m.lie{color:var(--acc-ink)}
+#theme{min-width:40px;padding:0;font-size:16px}
 .note{padding:0 20px 20px;color:var(--mut);font-size:13px;max-width:1100px}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
@@ -62,6 +72,7 @@ main{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:16px;
   <span class="sp"></span>
   <select id="game" aria-label="選擇對局"></select>
   <label class="sw"><input type="checkbox" id="onlyUc" checked>只看臥底的發言分數</label>
+  <button id="theme" type="button"></button>
 </header>
 
 <main>
@@ -234,6 +245,21 @@ fetch('games.json').then((r) => r.json()).then((d) => {
   loadGame(first.id);
 });
 }
+</script>
+<script>
+(function () {
+  const b = document.getElementById("theme");
+  const day = document.documentElement.dataset.theme === "day";
+  b.textContent = day ? "☾" : "☀";
+  b.title = b.ariaLabel = day ? "切換成夜色" : "切換成米白";
+  b.addEventListener("click", () => {
+    const next = document.documentElement.dataset.theme === "day" ? "night" : "day";
+    try { localStorage.setItem("spy-theme:replay", next); } catch (e) { /* 不能存就只切換這一次 */ }
+    document.documentElement.dataset.theme = next;
+    b.textContent = next === "day" ? "☾" : "☀";
+    b.title = b.ariaLabel = next === "day" ? "切換成夜色" : "切換成米白";
+  });
+})();
 </script>
 </body>
 </html>
