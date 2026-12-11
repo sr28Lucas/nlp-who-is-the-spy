@@ -10,6 +10,11 @@ import {
 const rootEl = document.querySelector("[data-room-code]");
 const roomCode = rootEl.dataset.roomCode;
 const initialToken = rootEl.dataset.initialToken || "";
+// 遊戲中預設顯示 3D 圓桌；網址加 ?stage=2d 改用原本的 2D 玩家狀態牆。
+const pageParams = new URLSearchParams(window.location.search);
+const use2dStage = pageParams.get("stage") === "2d";
+// ?q=low 關掉 3D 的環境光遮蔽，給效能較弱的電腦用。
+const stageQuality = pageParams.get("q") === "low" ? "&q=low" : "";
 const savedSession =
   loadSession(roomCode, "projector") ||
   loadSession(roomCode, "host") ||
@@ -58,6 +63,41 @@ const els = {
 };
 
 let state = null;
+const stage3d = {
+  frame: document.getElementById("stage3dFrame"),
+  wrap: document.getElementById("stage3dWrap"),
+  seats: 0,
+  ready: false,
+};
+
+if (use2dStage) {
+  stage3d.wrap?.classList.add("hidden");
+  document.getElementById("players2dCol")?.classList.remove("hidden");
+  document.getElementById("speechCol")?.classList.replace("lg:col-span-4", "lg:col-span-8");
+}
+
+// 3D 圓桌在 iframe 裡，只負責畫面：這裡把 FULL_STATE_SYNC 的公開狀態轉送過去。
+function syncStage3d() {
+  if (use2dStage || !state || !stage3d.frame) return;
+  const n = state.config_public?.total_players || state.players.length || 6;
+  if (n !== stage3d.seats) {
+    stage3d.seats = n;
+    stage3d.ready = false;
+    stage3d.frame.src = `/static/stage3d/stage.html?embed=1&n=${n}${stageQuality}`;
+    return;
+  }
+  if (stage3d.ready) {
+    stage3d.frame.contentWindow.postMessage({ type: "spy-state", state }, window.location.origin);
+  }
+}
+
+window.addEventListener("message", (e) => {
+  if (e.origin !== window.location.origin || e.source !== stage3d.frame?.contentWindow) return;
+  if (e.data?.type === "spy-stage-ready") {
+    stage3d.ready = true;
+    syncStage3d();
+  }
+});
 let selectedAiTabId = null;
 let selectedTuringScope = "all";
 let selectedLiePlayerId = null;
@@ -605,6 +645,7 @@ function render() {
   if (state.phase === "ANALYSIS_REVEAL" && state.reveal) {
     renderReveal(state.reveal);
   }
+  syncStage3d();
 }
 
 setInterval(() => {
