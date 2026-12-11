@@ -1,4 +1,6 @@
 {% extends "base.html" %}
+{% block page %}player{% endblock %}
+{% block theme_default %}day{% endblock %}
 {% block title %}玩家畫面 · 房間 {{ room_code }}{% endblock %}
 
 {% block body_class %}bg-slate-950 text-slate-100 h-[100dvh] overflow-hidden{% endblock %}
@@ -13,6 +15,7 @@
         <div class="flex items-center gap-1.5 flex-wrap">
           <span class="font-black text-sky-300 tracking-wider text-sm sm:text-base">{{ room_code }}</span>
           <span id="roundBadge" class="px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 text-[11px] sm:text-xs font-bold whitespace-nowrap">準備大廳</span>
+          <span data-theme-slot></span>
         </div>
         <div id="myNicknameBar" class="text-xs text-slate-400 truncate">連線中...</div>
       </div>

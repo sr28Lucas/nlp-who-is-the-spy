@@ -44,6 +44,16 @@ class FakeGemini:
         return schema.model_validate_json(raw)
 
 
+async def _fake_raw_json_call(provider, model, system, user, schema):
+    return await provider._call_interactions(
+        model=model, system_prompt=system, user_prompt=user,
+        json_schema=schema.model_json_schema(), temperature=0.0,
+    )
+
+
+label_judge.raw_json_call = _fake_raw_json_call  # 測試不連網：改用 FakeGemini
+
+
 async def test_label_maps_shuffled_words_back():
     row = {"game_id": "g", "player_id": "p_1", "round_num": 1, "speech": "很香", "own_word": "豆漿",
            "civilian_word": "牛奶", "instruction": "lie"}

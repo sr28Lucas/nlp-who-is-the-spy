@@ -89,3 +89,53 @@
   background: rgba(118, 111, 134, 0.5);
   border-radius: 9999px;
 }
+
+/* ---------- 亮暗切換 ---------- */
+.theme-toggle {
+  position: fixed;
+  top: 0.5rem;
+  right: 0.5rem;
+  z-index: 60;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 9999px;
+  font-size: 1rem;
+  line-height: 2rem;
+  text-align: center;
+  background: rgba(127, 120, 140, 0.18);
+  color: inherit;
+  opacity: 0.7;
+}
+.theme-toggle:hover {
+  opacity: 1;
+}
+
+/* 米白模式：原本寫給深底的白字改成深色字 */
+html[data-theme="day"] .text-white {
+  color: #2b2d42;
+}
+/* 強調色按鈕上的字：原本是深色（slate-950），反轉後會變米白而看不清楚，改回深色 */
+html[data-theme="day"] [class*="bg-"][class*="-500"].text-slate-950,
+html[data-theme="day"] [class*="bg-"][class*="-400"].text-slate-950,
+html[data-theme="day"] [class*="bg-"][class*="-500"].text-slate-900 {
+  color: #2b2d42;
+}
+html[data-theme="day"] ::-webkit-scrollbar-track {
+  background: rgba(234, 223, 206, 0.5);
+}
+
+/* 手機和觀眾頁：切換鈕放在標題列裡（data-theme-slot） */
+.theme-toggle.theme-toggle-inline {
+  position: static;
+  display: inline-block;
+  width: 1.5rem;
+  height: 1.5rem;
+  line-height: 1.5rem;
+  font-size: 0.8rem;
+}
+/* 主持人和投影幕：放右下角，避開標題列的按鈕 */
+html[data-page="host"] .theme-toggle,
+html[data-page="projector"] .theme-toggle {
+  top: auto;
+  bottom: 0.75rem;
+}

@@ -87,18 +87,28 @@ def done_keys(path: Path) -> set[tuple]:
     return {key_of(json.loads(x)) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()}
 
 
+async def raw_json_call(provider: GeminiProvider, model: str, system: str, user: str, schema) -> str:
+    """直接呼叫 generate_content，要求只回 JSON。
+
+    不用 GeminiProvider._call_interactions：它的逾時是 25 秒，而 Gemma 4 31B 在 API 上一次約 40 秒，
+    幾乎每次都會逾時。也不用 system instruction 和 JSON schema 參數，因為不是每個模型都支援，
+    改成寫在提示詞裡，回來再解析。
+    """
+    fields = json.dumps(schema.model_json_schema().get("properties", {}), ensure_ascii=False)
+    prompt = f"{system}\n\n{user}\n\n只輸出一個 JSON 物件，不要其他文字。欄位定義：{fields}"
+    resp = await asyncio.wait_for(
+        provider.client.aio.models.generate_content(model=model, contents=prompt, config={"temperature": 0.0}),
+        timeout=150.0,
+    )
+    return resp.text or ""
+
+
 async def call_same_model(provider: GeminiProvider, model: str, system: str, user: str, schema) -> BaseModel:
     """只用指定的模型，失敗就退避重試；不像 generate_structured 那樣改用別的模型。"""
-    delay = 2.0
+    delay = 5.0
     for attempt in range(5):
         try:
-            raw = await provider._call_interactions(
-                model=model,
-                system_prompt=system,
-                user_prompt=user,
-                json_schema=schema.model_json_schema(),
-                temperature=0.0,
-            )
+            raw = await raw_json_call(provider, model, system, user, schema)
             return schema.model_validate_json(extract_json_payload(raw))
         except Exception:
             if attempt == 4:
@@ -175,6 +185,30 @@ async def judge_one(provider: GeminiProvider, model: str, r: dict, prev: list[st
     return row
 
 
+N_TRAIN_PAIRS = 20  # 和 probe_selfplay.py 相同：w01–w20 訓練，w21 之後測試
+
+
+def pair_number(r: dict) -> int:
+    return int(r["word_pair_id"].lstrip("w"))
+
+
+async def run_pool(todo: list[dict], work, path: Path, concurrency: int) -> None:
+    """同時最多 concurrency 個請求；每完成一句就寫入檔案，中斷後可續跑。"""
+    sem = asyncio.Semaphore(concurrency)
+    finished = 0
+
+    async def one(r: dict) -> None:
+        nonlocal finished
+        async with sem:
+            result = await work(r)
+        append_jsonl(path, result)
+        finished += 1
+        if finished % 20 == 0:
+            print(f"  {finished}/{len(todo)}", flush=True)
+
+    await asyncio.gather(*(one(r) for r in todo))
+
+
 async def main_async(args: argparse.Namespace) -> None:
     settings = get_settings()
     provider = GeminiProvider(api_key=settings.gemini_api_key)
@@ -196,21 +230,16 @@ async def main_async(args: argparse.Namespace) -> None:
         path = batch / "labels.jsonl"
         done = done_keys(path)
         todo = [r for r in rows if key_of(r) not in done]
-        print(f"自動標註：共 {len(rows)} 句，還要做 {len(todo)} 句")
-        for i, r in enumerate(todo, 1):
-            append_jsonl(path, await label_one(provider, args.label_model, r, rng))
-            if i % 20 == 0:
-                print(f"  {i}/{len(todo)}")
+        print(f"自動標註：共 {len(rows)} 句，還要做 {len(todo)} 句", flush=True)
+        await run_pool(todo, lambda r: label_one(provider, args.label_model, r, rng), path, args.concurrency)
 
     if not args.skip_judge:
         path = batch / "judge.jsonl"
         done = done_keys(path)
-        todo = [r for r in rows if key_of(r) not in done]
-        print(f"LLM 評審：共 {len(rows)} 句，還要做 {len(todo)} 句")
-        for i, r in enumerate(todo, 1):
-            append_jsonl(path, await judge_one(provider, args.judge_model, r, prev_of[key_of(r)]))
-            if i % 20 == 0:
-                print(f"  {i}/{len(todo)}")
+        judge_rows = [r for r in rows if not args.judge_test_only or pair_number(r) > N_TRAIN_PAIRS]
+        todo = [r for r in judge_rows if key_of(r) not in done]
+        print(f"LLM 評審：共 {len(judge_rows)} 句，還要做 {len(todo)} 句", flush=True)
+        await run_pool(todo, lambda r: judge_one(provider, args.judge_model, r, prev_of[key_of(r)]), path, args.concurrency)
 
 
 def main() -> None:
@@ -221,6 +250,12 @@ def main() -> None:
     ap.add_argument("--skip-label", action="store_true")
     ap.add_argument("--skip-judge", action="store_true")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--concurrency", type=int, default=4, help="同時送出的 API 請求數")
+    ap.add_argument(
+        "--judge-test-only",
+        action="store_true",
+        help="評審只跑測試詞組（w21 之後）。probe 的比較只用測試詞組，可省 API 額度",
+    )
     asyncio.run(main_async(ap.parse_args()))
 
 

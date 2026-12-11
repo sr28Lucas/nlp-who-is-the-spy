@@ -4,6 +4,7 @@ import {
   escapeHtml,
   loadSession,
 } from "/static/js/ws-client.js";
+import { avatarHtml } from "/static/js/avatars.js";
 
 const rootEl = document.querySelector("[data-room-code]");
 const roomCode = rootEl.dataset.roomCode;
@@ -77,7 +78,7 @@ function render() {
         : p.id === state.current_speaker_id
           ? "bg-sky-500/20 border-sky-400 text-sky-200 speaker-highlight"
           : "bg-slate-900 border-slate-800 text-slate-300";
-      return `<span class="px-2.5 py-1 rounded-full border text-xs font-bold ${cls}">${escapeHtml(p.nickname)}</span>`;
+      return `<span class="pl-1 pr-2.5 py-0.5 rounded-full border text-xs font-bold inline-flex items-center gap-1 ${cls}">${avatarHtml(state, p.id)}${escapeHtml(p.nickname)}</span>`;
     })
     .join("");
 
@@ -124,7 +125,7 @@ function render() {
       .map(
         (sp) => `
         <div class="rounded-2xl p-3 bg-slate-900 border border-slate-800">
-          <div class="text-[11px] font-bold text-sky-300 mb-0.5">第 ${sp.round_num} 輪 · ${escapeHtml(sp.nickname)}${sp.is_tie_break ? " (PK)" : ""}</div>
+          <div class="text-[11px] font-bold text-sky-300 mb-0.5 flex items-center gap-1.5">${avatarHtml(state, sp.player_id, "w-6 h-6")}第 ${sp.round_num} 輪 · ${escapeHtml(sp.nickname)}${sp.is_tie_break ? " (PK)" : ""}</div>
           <div class="text-sm text-white">${escapeHtml(sp.content)}</div>
         </div>`
       )

@@ -6,6 +6,7 @@ import {
   normalizeWord,
   remainingSeconds,
 } from "/static/js/ws-client.js";
+import { avatarHtml } from "/static/js/avatars.js";
 
 const rootEl = document.querySelector("[data-room-code]");
 const roomCode = rootEl.dataset.roomCode;
@@ -195,9 +196,9 @@ function render() {
       .map(
         (p) => `
         <div class="rounded-2xl bg-slate-900 border ${p.id === session.player_id ? "border-sky-400 bg-sky-500/10" : "border-slate-800"} p-3 flex items-center gap-2.5">
-          <div class="w-9 h-9 rounded-xl bg-indigo-500/30 text-indigo-200 font-black flex items-center justify-center text-sm">
+          ${avatarHtml(state, p.id, "w-9 h-9") || `<div class="w-9 h-9 rounded-xl bg-indigo-500/30 text-indigo-200 font-black flex items-center justify-center text-sm">
             ${escapeHtml(p.nickname.slice(0, 1))}
-          </div>
+          </div>`}
           <div class="min-w-0">
             <div class="font-bold text-sm truncate">${escapeHtml(p.nickname)}${p.id === session.player_id ? " (你)" : ""}</div>
             <div class="text-[11px] ${p.connected ? "text-emerald-400" : "text-slate-500"}">${p.connected ? "已就緒" : "離線"}</div>
@@ -220,8 +221,8 @@ function render() {
             : isMe
               ? "bg-indigo-500/20 border-indigo-400/60 text-indigo-200"
               : "bg-slate-900 border-slate-800 text-slate-300";
-        return `<span class="px-2.5 py-1 rounded-full border text-xs font-bold ${cls}">
-          ${escapeHtml(p.nickname)}${p.has_voted && state.phase === "VOTING" ? " ✓" : ""}
+        return `<span class="pl-1 pr-2.5 py-0.5 rounded-full border text-xs font-bold inline-flex items-center gap-1 ${cls}">
+          ${avatarHtml(state, p.id)}${escapeHtml(p.nickname)}${p.has_voted && state.phase === "VOTING" ? " ✓" : ""}
         </span>`;
       })
       .join("");
@@ -241,8 +242,8 @@ function render() {
         html.push(`
           <div class="rounded-2xl p-3 border ${isMe ? "bg-indigo-600/20 border-indigo-400/50 ml-6" : "bg-slate-900 border-slate-800 mr-6"}">
             <div class="flex items-center justify-between text-[11px] mb-1">
-              <span class="font-bold ${isMe ? "text-indigo-300" : "text-sky-300"}">
-                ${escapeHtml(sp.nickname)}${isMe ? " (你)" : ""}${sp.is_tie_break ? " · PK" : ""}
+              <span class="font-bold inline-flex items-center gap-1.5 ${isMe ? "text-indigo-300" : "text-sky-300"}">
+                ${avatarHtml(state, sp.player_id, "w-6 h-6")}${escapeHtml(sp.nickname)}${isMe ? " (你)" : ""}${sp.is_tie_break ? " · PK" : ""}
               </span>
             </div>
             <div class="text-sm text-white leading-relaxed">${escapeHtml(sp.content)}</div>

@@ -6,6 +6,7 @@ import {
   remainingSeconds,
   saveSession,
 } from "/static/js/ws-client.js";
+import { avatarHtml } from "/static/js/avatars.js";
 
 const rootEl = document.querySelector("[data-room-code]");
 const roomCode = rootEl.dataset.roomCode;
@@ -576,7 +577,7 @@ function render() {
           .map(
             (sp) => `
           <div class="rounded-2xl p-4 bg-slate-950 border border-slate-800">
-            <div class="text-sm font-bold text-sky-400 mb-1">第 ${sp.round_num} 輪 · ${escapeHtml(sp.nickname)}${sp.is_tie_break ? " (PK)" : ""}</div>
+            <div class="text-sm font-bold text-sky-400 mb-1 flex items-center gap-2">${avatarHtml(state, sp.player_id, "w-7 h-7")}第 ${sp.round_num} 輪 · ${escapeHtml(sp.nickname)}${sp.is_tie_break ? " (PK)" : ""}</div>
             <div class="text-2xl font-bold text-white leading-snug">${escapeHtml(sp.content)}</div>
           </div>`
           )

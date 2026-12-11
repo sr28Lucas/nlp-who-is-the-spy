@@ -119,8 +119,9 @@ def main() -> None:
         target = out_dir / f"{gid}.npz"
         if target.exists():
             continue
-        original = np.load(folder / "hidden" / f"{gid}.npz")["X"]
-        X = np.zeros_like(original)
+        # 列數和 hidden/<game_id>.npz 相同（hidden_index 從 0 開始），不需要讀原檔
+        n = max(r["hidden_index"] for r in game_rows) + 1
+        X = np.zeros((n, len(meta["layers"]), meta["hidden_size"]), dtype=np.float16)
         for r in game_rows:
             vec = reader.read(neutral_messages(r), r["speech"])
             if vec is not None:
