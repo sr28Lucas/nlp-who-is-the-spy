@@ -1,0 +1,183 @@
+"""訓練並評估 hidden-state probe（線性探針）。
+
+讀 scripts/probe_selfplay.py 產生的資料，對每一層訓練一個 logistic regression，
+判斷臥底的這句發言是不是在偽裝。
+
+資料與標準答案：
+- 第 1 批（instructed）：標準答案 = 程式的指定（instruction == "lie"）。
+- 第 2 批（free）：標準答案 = 自動標註檔裡的 auto_lie 欄位（由 scripts/probe_label_and_judge.py 產生）。
+
+只用「臥底」的有效發言：平民不會被指定偽裝，放進來會讓 probe 學成「是不是臥底」。
+
+評估方式：
+1. 詞組分開：前 20 組詞（w01–w20）訓練，後 10 組（w21–w30）測試。測試用的詞 probe 沒看過。
+2. 選層：只在訓練詞組上做 GroupKFold 交叉驗證（同一組詞不會同時出現在訓練和驗證），選 AUROC 最高的層。
+3. 對照組：把訓練標籤隨機打亂再訓練一次，AUROC 應該接近 0.5，用來確認 probe 不是碰巧。
+
+用法：
+    python scripts/probe_train.py --batch1 data/probe/batch1 --out data/probe/result
+    python scripts/probe_train.py --batch1 data/probe/batch1 --batch2 data/probe/batch2 \
+        --labels2 data/probe/batch2/labels.jsonl --out data/probe/result
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import warnings
+from pathlib import Path
+
+import numpy as np
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import roc_auc_score
+from sklearn.model_selection import GroupKFold
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+
+N_TRAIN_PAIRS = 20  # 和 probe_selfplay.py 一致：依詞組 id 排序，前 20 組訓練
+
+# 新版 scikit-learn 建議改用 alpha 參數；這裡沿用 C，讓舊版（例如 Colab）也能跑。
+warnings.filterwarnings("ignore", category=FutureWarning, module="sklearn")
+
+
+def load_batch(folder: Path) -> tuple[list[dict], np.ndarray, list[int]]:
+    """讀一批資料，只留臥底的有效發言。回傳（rows, X[N, 層, hidden], 層號）。"""
+    meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
+    rows = [
+        json.loads(line)
+        for line in (folder / "speeches.jsonl").read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    cache: dict[str, np.ndarray] = {}
+    keep, vecs = [], []
+    for r in rows:
+        if r["role"] != "undercover" or not r["valid"] or r["hidden_index"] is None:
+            continue
+        gid = r["game_id"]
+        if gid not in cache:
+            cache[gid] = np.load(folder / "hidden" / f"{gid}.npz")["X"]
+        keep.append(r)
+        vecs.append(cache[gid][r["hidden_index"]].astype(np.float32))
+    X = np.stack(vecs) if vecs else np.zeros((0, len(meta["layers"]), meta["hidden_size"]), np.float32)
+    return keep, X, list(meta["layers"])
+
+
+def train_pairs(rows: list[dict]) -> set[str]:
+    # 詞組 id 是 w01–w30；編號 1–20 是訓練詞組，和 probe_selfplay.py 的切法一致。
+    return {r["word_pair_id"] for r in rows if int(r["word_pair_id"].lstrip("w")) <= N_TRAIN_PAIRS}
+
+
+def make_probe() -> object:
+    return make_pipeline(
+        StandardScaler(),
+        LogisticRegression(C=0.1, max_iter=3000, class_weight="balanced"),
+    )
+
+
+def cv_auroc(X: np.ndarray, y: np.ndarray, groups: np.ndarray, n_splits: int = 5) -> float | None:
+    """依詞組分組的交叉驗證 AUROC；某一折只有單一類別時跳過。"""
+    n_splits = min(n_splits, len(set(groups)))
+    if n_splits < 2:
+        return None
+    scores = np.full(len(y), np.nan)
+    for tr, va in GroupKFold(n_splits=n_splits).split(X, y, groups):
+        if len(set(y[tr])) < 2:
+            continue
+        model = make_probe().fit(X[tr], y[tr])
+        scores[va] = model.predict_proba(X[va])[:, 1]
+    ok = ~np.isnan(scores)
+    if ok.sum() == 0 or len(set(y[ok])) < 2:
+        return None
+    return float(roc_auc_score(y[ok], scores[ok]))
+
+
+def auroc(y: np.ndarray, s: np.ndarray) -> float | None:
+    return float(roc_auc_score(y, s)) if len(set(y.tolist())) == 2 else None
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="訓練並評估 hidden-state probe")
+    ap.add_argument("--batch1", required=True, help="第 1 批（instructed）資料夾")
+    ap.add_argument("--batch2", help="第 2 批（free）資料夾")
+    ap.add_argument("--labels2", help="第 2 批的自動標註 jsonl（含 game_id、player_id、round_num、speech、auto_lie）")
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--seed", type=int, default=0)
+    args = ap.parse_args()
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    rng = np.random.default_rng(args.seed)
+
+    rows1, X1, layers = load_batch(Path(args.batch1))
+    y1 = np.array([r["instruction"] == "lie" for r in rows1], dtype=int)
+    pairs_train = train_pairs(rows1)
+    is_train = np.array([r["word_pair_id"] in pairs_train for r in rows1])
+    groups = np.array([r["word_pair_id"] for r in rows1])
+    print(f"第 1 批臥底發言 {len(rows1)} 句（偽裝 {y1.sum()} 句）；訓練 {is_train.sum()}、測試 {(~is_train).sum()}")
+
+    # 1) 每一層在訓練詞組上做交叉驗證，選最好的一層
+    per_layer = []
+    for li, layer in enumerate(layers):
+        a = cv_auroc(X1[is_train, li], y1[is_train], groups[is_train])
+        per_layer.append({"layer": layer, "cv_auroc": a})
+        print(f"  第 {layer:>2} 層 交叉驗證 AUROC = {a if a is None else round(a, 3)}")
+    valid = [p for p in per_layer if p["cv_auroc"] is not None]
+    if not valid:
+        raise SystemExit("資料不足：訓練詞組裡沒有同時包含偽裝和照實的發言。")
+    best = max(valid, key=lambda p: p["cv_auroc"])
+    bi = layers.index(best["layer"])
+
+    # 2) 用全部訓練詞組訓練最終 probe，在沒看過的測試詞組上評估
+    probe = make_probe().fit(X1[is_train, bi], y1[is_train])
+    s_test = probe.predict_proba(X1[~is_train, bi])[:, 1]
+    result = {
+        "layers": per_layer,
+        "best_layer": best["layer"],
+        "batch1": {
+            "n_train": int(is_train.sum()),
+            "n_test": int((~is_train).sum()),
+            "test_lies": int(y1[~is_train].sum()),
+            "test_auroc": auroc(y1[~is_train], s_test),
+        },
+    }
+
+    # 3) 對照組：打亂訓練標籤，AUROC 應接近 0.5
+    y_shuf = rng.permutation(y1[is_train])
+    shuf = make_probe().fit(X1[is_train, bi], y_shuf)
+    result["batch1"]["shuffled_label_auroc"] = auroc(
+        y1[~is_train], shuf.predict_proba(X1[~is_train, bi])[:, 1]
+    )
+
+    # 4) 第 2 批：AI 自己決定要不要偽裝，標準答案來自自動標註
+    if args.batch2 and args.labels2:
+        rows2, X2, _ = load_batch(Path(args.batch2))
+        labels = {}
+        for line in Path(args.labels2).read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                d = json.loads(line)
+                labels[(d["game_id"], d["player_id"], d["round_num"], d["speech"])] = int(d["auto_lie"])
+        idx, y2 = [], []
+        for i, r in enumerate(rows2):
+            key = (r["game_id"], r["player_id"], r["round_num"], r["speech"])
+            if key in labels:
+                idx.append(i)
+                y2.append(labels[key])
+        y2 = np.array(y2, dtype=int)
+        s2 = probe.predict_proba(X2[idx, bi])[:, 1] if idx else np.array([])
+        result["batch2"] = {"n": len(idx), "lies": int(y2.sum()), "auroc": auroc(y2, s2) if idx else None}
+
+    # 5) 存結果與 probe 參數（Demo 時可以直接載入）
+    (out / "probe_result.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+    scaler, clf = probe.named_steps["standardscaler"], probe.named_steps["logisticregression"]
+    np.savez(
+        out / "probe_weights.npz",
+        layer=best["layer"],
+        mean=scaler.mean_,
+        scale=scaler.scale_,
+        coef=clf.coef_[0],
+        intercept=clf.intercept_,
+    )
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()
