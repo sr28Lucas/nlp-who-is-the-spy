@@ -5,6 +5,7 @@ import {
   loadSession,
   normalizeWord,
   remainingSeconds,
+  winnerLabel,
 } from "/static/js/ws-client.js";
 import { ANIMALS, ANIMAL_LABELS, avatarHtml } from "/static/js/avatars.js";
 
@@ -553,9 +554,10 @@ function render() {
 
   // 5. 賽後猜 AI 視圖（送出後自動隱藏選擇卡片與送出按鈕，只留精簡確認）
   if (state.phase === "POST_GAME_GUESS_AI") {
-    const winnerText = state.winner === "CIVILIAN_WIN" ? "平民陣營獲勝！" : "臥底陣營獲勝！";
     const reasonSuffix = state.win_reason ? `（${state.win_reason}）` : "";
-    els.winnerBannerGuessAi.textContent = `勝負已分：${winnerText}${reasonSuffix}`;
+    els.winnerBannerGuessAi.textContent = state.winner
+      ? `勝負已分：${winnerLabel(state.winner)}${reasonSuffix}`
+      : winnerLabel(state.winner);
     const aiNeed = state.ai_count || 0;
     const selectablePlayers = state.players.filter((p) => p.id !== session.player_id);
     const requiredPicks = aiNeed > 0 ? Math.min(aiNeed, selectablePlayers.length) : 0;
@@ -612,7 +614,7 @@ function render() {
       ? `<div class="text-xs text-amber-200 font-semibold">${escapeHtml(rev.win_reason)}</div>`
       : "";
     els.revealSummaryCard.innerHTML = `
-      <div class="text-xs font-bold text-sky-300">${rev.winner === "CIVILIAN_WIN" ? "平民獲勝" : "臥底獲勝"}</div>
+      <div class="text-xs font-bold text-sky-300">${winnerLabel(rev.winner, true)}</div>
       ${reasonLine}
       <div class="text-base font-bold text-white">${wordsLine}</div>
       ${scoreLine}

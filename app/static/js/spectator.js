@@ -3,6 +3,7 @@ import {
   PHASE_LABELS,
   escapeHtml,
   loadSession,
+  winnerLabel,
 } from "/static/js/ws-client.js";
 import { avatarHtml } from "/static/js/avatars.js";
 
@@ -111,7 +112,7 @@ function render() {
       : "";
     els.revealSection.innerHTML = `
       <div class="rounded-2xl bg-sky-500/10 border border-sky-400/50 p-4 text-center space-y-1">
-        <div class="text-xs font-bold text-sky-300">${rev.winner === "CIVILIAN_WIN" ? "平民獲勝" : "臥底獲勝"}</div>
+        <div class="text-xs font-bold text-sky-300">${winnerLabel(rev.winner, true)}</div>
         ${reasonLine}
         <div class="text-sm font-bold text-white">平民詞「${escapeHtml(rev.word_pair?.civilian)}」 vs 臥底詞「${escapeHtml(rev.word_pair?.undercover)}」</div>
         ${myRes ? `<div class="text-xl font-black text-emerald-300 pt-1">你猜中了 ${myRes.correct_count} / ${rev.turing_stats.ai_count} 位 AI！</div>` : ""}

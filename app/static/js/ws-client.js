@@ -58,6 +58,13 @@ export function normalizeWord(text) {
     .toLowerCase();
 }
 
+/** 勝負文字。主持人強制結束時 winner 是空的，不能當成臥底獲勝。 */
+export function winnerLabel(winner, short = false) {
+  if (winner === "CIVILIAN_WIN") return short ? "平民獲勝" : "平民陣營獲勝！";
+  if (winner === "UNDERCOVER_WIN") return short ? "臥底獲勝" : "臥底陣營獲勝！";
+  return short ? "沒有分出勝負" : "本局提前結束，沒有分出勝負";
+}
+
 export function remainingSeconds(deadlineTs) {
   if (!deadlineTs) return null;
   return Math.max(0, Math.ceil(deadlineTs - Date.now() / 1000));

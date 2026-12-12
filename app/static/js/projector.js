@@ -5,6 +5,7 @@ import {
   loadSession,
   remainingSeconds,
   saveSession,
+  winnerLabel,
 } from "/static/js/ws-client.js";
 import { avatarHtml } from "/static/js/avatars.js";
 
@@ -547,7 +548,7 @@ function renderReveal(rev) {
   if (revealKey === lastRenderedRevealKey) return;
   lastRenderedRevealKey = revealKey;
 
-  const winnerText = rev.winner === "CIVILIAN_WIN" ? "平民陣營獲勝！" : "臥底陣營獲勝！";
+  const winnerText = winnerLabel(rev.winner);
   const winReasonHtml = rev.win_reason
     ? `<div class="text-xl text-slate-300">${escapeHtml(rev.win_reason)}</div>`
     : "";
@@ -565,7 +566,7 @@ function renderReveal(rev) {
     : "";
 
   els.revealHeaderCard.innerHTML = `
-    <div class="text-6xl font-black ${rev.winner === "CIVILIAN_WIN" ? "text-white" : "text-sky-500"}">${winnerText}</div>
+    <div class="${rev.winner ? "text-6xl" : "text-4xl"} font-black ${rev.winner === "UNDERCOVER_WIN" ? "text-sky-500" : "text-white"}">${winnerText}</div>
     ${winReasonHtml}
     ${wordsHtml}
     ${summaryHtml}
@@ -754,8 +755,7 @@ function render() {
   }
 
   if (state.phase === "POST_GAME_GUESS_AI") {
-    const winLabel =
-      state.winner === "CIVILIAN_WIN" ? "本局勝負：平民陣營獲勝！" : "本局勝負：臥底陣營獲勝！";
+    const winLabel = state.winner ? `本局勝負：${winnerLabel(state.winner)}` : winnerLabel(state.winner);
     els.guessAiWinnerBadge.textContent = state.win_reason
       ? `${winLabel}（${state.win_reason}）`
       : winLabel;
