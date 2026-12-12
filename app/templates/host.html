@@ -136,6 +136,26 @@
               </div>
             </div>
 
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label for="cfgMaxRounds" class="block text-slate-400 mb-1">回合上限（輪）</label>
+                <input id="cfgMaxRounds" type="number" min="2" max="10" value="5" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
+              </div>
+              <div>
+                <label for="cfgVoteTimeout" class="block text-slate-400 mb-1">投票限時（秒）</label>
+                <input id="cfgVoteTimeout" type="number" min="5" max="120" value="30" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
+              </div>
+              <div>
+                <label for="cfgTieSpeakTimeout" class="block text-slate-400 mb-1">平票 PK 發言限時（秒）</label>
+                <input id="cfgTieSpeakTimeout" type="number" min="5" max="90" value="20" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
+              </div>
+              <div>
+                <label for="cfgGuessWordTimeout" class="block text-slate-400 mb-1">臥底猜詞限時（秒）</label>
+                <input id="cfgGuessWordTimeout" type="number" min="5" max="90" value="20" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
+              </div>
+            </div>
+            <p class="text-[11px] text-slate-500 leading-relaxed">每輪每人講一句再投票，每輪最多淘汰一人。臥底撐過回合上限就獲勝，人少時通常打不到上限。</p>
+
             <div class="rounded-2xl bg-slate-950/80 border border-slate-800 p-3 space-y-2">
               <div class="flex items-center justify-between gap-2">
                 <label class="text-slate-300 font-bold">AI 說謊策略檔位</label>

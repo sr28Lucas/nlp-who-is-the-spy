@@ -48,6 +48,10 @@ const els = {
   cfgUndercoverCount: document.getElementById("cfgUndercoverCount"),
   cfgCampMode: document.getElementById("cfgCampMode"),
   cfgSpeakTimeout: document.getElementById("cfgSpeakTimeout"),
+  cfgMaxRounds: document.getElementById("cfgMaxRounds"),
+  cfgVoteTimeout: document.getElementById("cfgVoteTimeout"),
+  cfgTieSpeakTimeout: document.getElementById("cfgTieSpeakTimeout"),
+  cfgGuessWordTimeout: document.getElementById("cfgGuessWordTimeout"),
   cfgDeception: document.getElementById("cfgDeception"),
   deceptionLabel: document.getElementById("deceptionLabel"),
   deceptionHint: document.getElementById("deceptionHint"),
@@ -156,6 +160,10 @@ function syncConfigFormFromState(cfg) {
   if (cfg.undercover_count != null) els.cfgUndercoverCount.value = cfg.undercover_count;
   if (cfg.camp_mode) els.cfgCampMode.value = cfg.camp_mode;
   if (cfg.speak_timeout_sec != null) els.cfgSpeakTimeout.value = cfg.speak_timeout_sec;
+  if (cfg.max_rounds != null) els.cfgMaxRounds.value = cfg.max_rounds;
+  if (cfg.vote_timeout_sec != null) els.cfgVoteTimeout.value = cfg.vote_timeout_sec;
+  if (cfg.tie_speak_timeout_sec != null) els.cfgTieSpeakTimeout.value = cfg.tie_speak_timeout_sec;
+  if (cfg.guess_word_timeout_sec != null) els.cfgGuessWordTimeout.value = cfg.guess_word_timeout_sec;
   if (cfg.deception_level != null) {
     const pct = Math.round(Number(cfg.deception_level) * 100);
     updateDeceptionUI(pct);
@@ -197,7 +205,7 @@ function renderConfigSummary(cfg) {
   const modelOpt = [...els.cfgPlayerModel.options].find((o) => o.value === `${cfg.llm_provider}|${cfg.llm_model}`);
   const model = modelOpt ? modelOpt.textContent : cfg.llm_model || "";
   els.cfgSummary.textContent =
-    `${cfg.total_players} 人（AI ${cfg.ai_count}）・臥底 ${cfg.undercover_count}・${tier} ${pct}%・${words}` +
+    `${cfg.total_players} 人（AI ${cfg.ai_count}）・臥底 ${cfg.undercover_count}・最多 ${cfg.max_rounds} 輪・${tier} ${pct}%・${words}` +
     (model ? `・AI 模型：${model}` : "");
 }
 
@@ -361,6 +369,10 @@ els.configForm.addEventListener("submit", (e) => {
     undercover_count: Number(els.cfgUndercoverCount.value),
     camp_mode: els.cfgCampMode.value,
     speak_timeout_sec: Number(els.cfgSpeakTimeout.value),
+    max_rounds: Number(els.cfgMaxRounds.value),
+    vote_timeout_sec: Number(els.cfgVoteTimeout.value),
+    tie_speak_timeout_sec: Number(els.cfgTieSpeakTimeout.value),
+    guess_word_timeout_sec: Number(els.cfgGuessWordTimeout.value),
     deception_level: Number(els.cfgDeception.value) / 100,
     word_pair_id: els.cfgWordPair.value || null,
     custom_civilian_word: els.cfgCustomCiv.value.trim() || null,
