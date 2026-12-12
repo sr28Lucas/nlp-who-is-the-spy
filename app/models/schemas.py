@@ -110,6 +110,10 @@ class RoomConfig(BaseModel):
         return self
 
 
+# 3D 圓桌與頭像可用的角色，順序同時是沒有分配時的預設座位對應
+AVATAR_IDS: tuple[str, ...] = ("pig", "panda", "frog", "fox", "chick", "elephant")
+
+
 class PlayerPublicInfo(BaseModel):
     """對玩家與觀眾公開的玩家資訊（嚴格排除 is_ai / role / word / token）。"""
 
@@ -119,6 +123,7 @@ class PlayerPublicInfo(BaseModel):
     is_alive: bool = True
     connected: bool = True
     has_voted: bool = False
+    avatar: str | None = None
 
 
 class PlayerRevealInfo(PlayerPublicInfo):
@@ -143,6 +148,9 @@ class PlayerInternal(BaseModel):
     connected: bool = True
     session_token: str = ""
     style_tag: str | None = None
+    # avatar_pref：真人在大廳選的角色（只有本人看得到）；avatar：開局時實際分配到的角色
+    avatar_pref: str | None = None
+    avatar: str | None = None
 
     def to_public(self, has_voted: bool = False) -> PlayerPublicInfo:
         return PlayerPublicInfo(
@@ -152,6 +160,7 @@ class PlayerInternal(BaseModel):
             is_alive=self.is_alive,
             connected=self.connected,
             has_voted=has_voted,
+            avatar=self.avatar,
         )
 
     def to_reveal(self, has_voted: bool = False) -> PlayerRevealInfo:
@@ -162,6 +171,7 @@ class PlayerInternal(BaseModel):
             is_alive=self.is_alive,
             connected=self.connected,
             has_voted=has_voted,
+            avatar=self.avatar,
             is_ai=self.is_ai,
             role=self.role,
             word=self.word,

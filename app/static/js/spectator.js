@@ -87,6 +87,25 @@ function render() {
     els.revealSection.classList.remove("hidden");
     const rev = state.reveal;
     const myRes = rev.turing_stats?.voter_results?.find((v) => v.guesser_id === session.player_id);
+    const board = rev.turing_stats?.leaderboard || [];
+    const myRow = board.find((r) => r.guesser_id === session.player_id);
+    const rankLine = myRow
+      ? `<div class="text-sm font-bold text-amber-200">猜 AI 排行榜第 ${myRow.rank} 名（共 ${board.length} 人）・${myRow.score} 分${myRow.round_points ? `，其中每輪直覺 +${myRow.round_points}` : ""}</div>`
+      : "";
+    const boardHtml = board.length
+      ? `<div class="rounded-2xl bg-slate-900 border border-slate-800 p-3 space-y-1.5">
+          <div class="text-xs font-bold text-slate-400">猜 AI 排行榜（最終猜中一位 10 分、全中 +10；每輪標中一位 2 分）</div>
+          ${board
+            .slice(0, 5)
+            .map(
+              (r) => `<div class="flex items-center justify-between text-sm ${r.guesser_id === session.player_id ? "font-black text-amber-200" : "text-slate-200"}">
+                <span class="truncate">${r.rank}. ${escapeHtml(r.guesser_nickname)}${r.guesser_type === "spectator" ? "" : "（場上玩家）"}</span>
+                <span class="font-mono font-bold shrink-0 ml-2">${r.score}</span>
+              </div>`
+            )
+            .join("")}
+        </div>`
+      : "";
     const reasonLine = rev.win_reason
       ? `<div class="text-xs font-semibold text-amber-200">${escapeHtml(rev.win_reason)}</div>`
       : "";
@@ -96,7 +115,9 @@ function render() {
         ${reasonLine}
         <div class="text-sm font-bold text-white">平民詞「${escapeHtml(rev.word_pair?.civilian)}」 vs 臥底詞「${escapeHtml(rev.word_pair?.undercover)}」</div>
         ${myRes ? `<div class="text-xl font-black text-emerald-300 pt-1">你猜中了 ${myRes.correct_count} / ${rev.turing_stats.ai_count} 位 AI！</div>` : ""}
+        ${rankLine}
       </div>
+      ${boardHtml}
       <div class="space-y-2">
         ${rev.players
           .map(

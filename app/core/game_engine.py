@@ -19,6 +19,7 @@ from app.core.validator import exact_or_synonym_match, validate_human_speech
 from app.core.ws_manager import ConnectionManager
 from app.models.database import Database
 from app.models.schemas import (
+    AVATAR_IDS,
     AIGuessRecord,
     AITraceRecord,
     CampMode,
@@ -455,6 +456,43 @@ class GameEngine:
                 p.role = PlayerRole.CIVILIAN
                 p.word = word_pair.civilian
 
+    async def set_avatar_preference(self, player_id: str, avatar: str | None) -> None:
+        """真人在大廳選想要的角色；傳 None 代表交給系統隨機。"""
+        async with self._state_lock:
+            if self.phase != GamePhase.LOBBY:
+                raise GameEngineError("開局後不能更換角色")
+            player = self.players.get(player_id)
+            if player is None or player.is_ai:
+                raise GameEngineError("無效的玩家身分")
+            if avatar is not None and avatar not in AVATAR_IDS:
+                raise GameEngineError("沒有這個角色")
+            player.avatar_pref = avatar
+        await self._broadcast_snapshots()
+
+    def _assign_avatars(self, order: list[PlayerInternal]) -> None:
+        """開局時分配角色：真人選的優先，其餘隨機。
+
+        order 是已經洗過的座位順序，所以兩位真人選到同一隻時等於隨機決定誰拿到。
+        沒拿到的人、沒選的人和 AI 都從目前最少人用的角色裡隨機抽。
+        6 人以內角色不重複；超過 6 人時每個角色最多 ceil(n / 6) 位。
+        用獨立的亂數（不動 self.rng），避免改變發牌與座位的亂數序列。
+        """
+        rng = random.Random(f"{self.host_token}:{self.game_number}:{','.join(self.turn_order)}")
+        cap = -(-len(order) // len(AVATAR_IDS))
+        counts = dict.fromkeys(AVATAR_IDS, 0)
+        pending: list[PlayerInternal] = []
+        for p in order:
+            wish = None if p.is_ai else p.avatar_pref
+            if wish in counts and counts[wish] < cap:
+                p.avatar = wish
+                counts[wish] += 1
+            else:
+                pending.append(p)
+        for p in pending:
+            fewest = min(counts.values())
+            p.avatar = rng.choice([a for a in AVATAR_IDS if counts[a] == fewest])
+            counts[p.avatar] += 1
+
     async def start_game(self, word_pair: WordPair | None = None) -> None:
         async with self._state_lock:
             if self.phase != GamePhase.LOBBY:
@@ -493,6 +531,7 @@ class GameEngine:
             for idx, p in enumerate(shuffled, start=1):
                 p.seat_index = idx
             self.turn_order = [p.id for p in shuffled]
+            self._assign_avatars(shuffled)
 
             await self._persist_room()
             if self.db:
@@ -1361,6 +1400,72 @@ class GameEngine:
             "player_suspicion_rates": player_suspicion_rates,
         }
 
+    # 猜 AI 排行榜的計分：最終投票每猜中一位 AI 得 10 分、全部猜中再加 10 分；
+    # 觀眾在對局中每一輪的直覺標記，每標中一位 AI 得 2 分（越早開始標中累積越多）。
+    GUESS_FINAL_POINTS = 10
+    GUESS_PERFECT_BONUS = 10
+    GUESS_ROUND_POINTS = 2
+
+    def compute_guess_leaderboard(self) -> list[dict[str, Any]]:
+        """把最終投票與觀眾每輪直覺標記合成一張猜 AI 排行榜（場上真人與觀眾一起排）。"""
+        true_ai_ids = {p.id for p in self.ai_players}
+        ai_count = len(true_ai_ids)
+        rows: dict[str, dict[str, Any]] = {}
+
+        def row_for(g: AIGuessRecord) -> dict[str, Any]:
+            return rows.setdefault(
+                g.guesser_id,
+                {
+                    "guesser_id": g.guesser_id,
+                    "guesser_nickname": g.guesser_nickname,
+                    "guesser_type": g.guesser_type,
+                    "final_correct": 0,
+                    "final_voted": False,
+                    "perfect": False,
+                    "final_points": 0,
+                    "round_points": 0,
+                    "rounds_marked": 0,
+                    "first_hit_round": None,
+                },
+            )
+
+        for g in self.ai_guesses:
+            row = row_for(g)
+            hits = sum(1 for pid in g.guessed_ids if pid in true_ai_ids)
+            if g.is_final:
+                row["final_voted"] = True
+                row["final_correct"] = hits
+                row["perfect"] = ai_count > 0 and hits == ai_count
+                row["final_points"] = hits * self.GUESS_FINAL_POINTS + (
+                    self.GUESS_PERFECT_BONUS if row["perfect"] else 0
+                )
+            else:
+                row["rounds_marked"] += 1
+                row["round_points"] += hits * self.GUESS_ROUND_POINTS
+                if hits and (row["first_hit_round"] is None or g.round_num < row["first_hit_round"]):
+                    row["first_hit_round"] = g.round_num
+
+        board = list(rows.values())
+        for row in board:
+            row["score"] = row["final_points"] + row["round_points"]
+        # 同分時，比較早在對局中標中 AI 的人排前面
+        board.sort(
+            key=lambda r: (
+                -r["score"],
+                r["first_hit_round"] if r["first_hit_round"] is not None else 10**6,
+                r["guesser_nickname"],
+            )
+        )
+        prev_key: tuple[int, int | None] | None = None
+        rank = 0
+        for i, row in enumerate(board, start=1):
+            key = (row["score"], row["first_hit_round"])
+            if key != prev_key:
+                rank = i
+                prev_key = key
+            row["rank"] = rank
+        return board
+
     def compute_turing_stats(self) -> dict[str, Any]:
         """計算全班猜誰是 AI 的最終統計（同步拆分場上真人玩家 vs 場外觀眾）。"""
         final_guesses = [g for g in self.ai_guesses if g.is_final]
@@ -1387,6 +1492,7 @@ class GameEngine:
                 }
                 for g in final_guesses
             ],
+            "leaderboard": self.compute_guess_leaderboard(),
         }
 
     def _resolve_effective_models(self) -> dict[str, Any]:
@@ -1575,6 +1681,7 @@ class GameEngine:
                 p.role = None
                 p.word = None
                 p.is_alive = True
+                p.avatar = None
 
             self._sync_ai_players()
             await self._persist_room()
@@ -1598,6 +1705,8 @@ class GameEngine:
                 is_self = client_type == ClientType.PLAYER and p.id == client_id
                 pub = p.to_public(has_voted=(p.id in self.current_votes)).model_dump(mode="json")
                 pub["seat_index"] = idx
+                # 大廳只讓本人看到自己選的角色；別人選了什麼不公開
+                pub["avatar"] = p.avatar_pref if is_self else None
                 if not is_self:
                     pub["id"] = f"anon_{idx}"
                     pub["nickname"] = f"神秘玩家 #{idx}"
@@ -1670,6 +1779,7 @@ class GameEngine:
                 "nickname": me.nickname if me else "",
                 "is_alive": me.is_alive if me else False,
                 "my_word": me.word if me else None,
+                "avatar_pref": me.avatar_pref if me else None,
                 "has_voted": client_id in self.current_votes,
                 "valid_vote_targets": (
                     self.get_valid_vote_targets(client_id)

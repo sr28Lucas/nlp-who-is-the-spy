@@ -6,7 +6,7 @@ import {
   normalizeWord,
   remainingSeconds,
 } from "/static/js/ws-client.js";
-import { avatarHtml } from "/static/js/avatars.js";
+import { ANIMALS, ANIMAL_LABELS, avatarHtml } from "/static/js/avatars.js";
 
 const rootEl = document.querySelector("[data-room-code]");
 const roomCode = rootEl.dataset.roomCode;
@@ -26,10 +26,22 @@ const els = {
   statusBanner: document.getElementById("statusBanner"),
   statusText: document.getElementById("statusText"),
   countdownBadge: document.getElementById("countdownBadge"),
+  countdownBarWrap: document.getElementById("countdownBarWrap"),
+  countdownBar: document.getElementById("countdownBar"),
   mainScroll: document.getElementById("mainScroll"),
   lobbyView: document.getElementById("lobbyView"),
   lobbySubtext: document.getElementById("lobbySubtext"),
   lobbyPlayersGrid: document.getElementById("lobbyPlayersGrid"),
+  lobbyRules: document.getElementById("lobbyRules"),
+  avatarPicker: document.getElementById("avatarPicker"),
+  avatarPickHint: document.getElementById("avatarPickHint"),
+  modalRules: document.getElementById("modalRules"),
+  rulesBtn: document.getElementById("rulesBtn"),
+  rulesModal: document.getElementById("rulesModal"),
+  rulesCloseBtn: document.getElementById("rulesCloseBtn"),
+  speechCounter: document.getElementById("speechCounter"),
+  waitTip: document.getElementById("waitTip"),
+  revealMyRecap: document.getElementById("revealMyRecap"),
   gameView: document.getElementById("gameView"),
   playerChips: document.getElementById("playerChips"),
   speechTimeline: document.getElementById("speechTimeline"),
@@ -92,7 +104,183 @@ els.wordCardBtn.addEventListener("click", () => {
   els.myWordText.classList.toggle("word-blurred", wordBlurred);
 });
 
+const SPEECH_MAX = Number(els.speechInput.getAttribute("maxlength")) || 80;
+
+// 等別人發言時輪流顯示的提示。不提「AI」也不分對象，避免從提示猜出誰是 AI。
+const WAIT_TIPS = [
+  "聽聽看：這句描述套在你的詞上說得通嗎？",
+  "如果大家的描述都和你的詞對不太上，你可能就是臥底。",
+  "懷疑自己是臥底時，順著大家的方向描述，不要講得太具體。",
+  "描述太明顯會讓臥底猜到平民詞，太模糊又容易被懷疑。",
+  "記下誰講得特別籠統，投票時會用到。",
+];
+
+/** 規則內容依本房間的設定產生（臥底人數、回合上限、是否開放猜詞翻盤）。 */
+function rulesHtml() {
+  const cfg = state?.config_public || {};
+  const spies = cfg.undercover_count ?? 1;
+  const rounds = cfg.max_rounds;
+  const steps = [
+    ["拿詞", `每人拿到一個詞。大部分人（平民）拿到同一個詞，${spies} 位臥底拿到相近但不同的詞。你只看得到自己的詞，不知道自己是哪一邊。`],
+    ["發言", `輪到你時，用一句話描述你的詞（最多 ${SPEECH_MAX} 字）。不能說出詞彙本身，也不能重複別人說過的句子。超過倒數時間會被跳過。`],
+    ["投票", "所有人講完後，投給你覺得最像臥底的人，最高票出局並公布身分。平票時，平票的人各補一句再投一次。"],
+    cfg.enable_guess_word === false
+      ? null
+      : ["翻盤", "最後一位臥底被投出去時，可以猜平民的詞，猜中就逆轉獲勝。"],
+    ["勝負", `臥底全部出局，平民獲勝。臥底撐到人數和平民一樣多${rounds ? `，或撐過第 ${rounds} 輪` : ""}，臥底獲勝。`],
+    ["猜 AI", "分出勝負後，選出你覺得是 AI 的玩家，再看大螢幕揭曉每位 AI 的內心想法。"],
+  ].filter(Boolean);
+  return steps
+    .map(
+      ([title, text], i) => `
+      <div class="flex gap-2.5 text-xs leading-relaxed">
+        <span class="shrink-0 w-5 h-5 rounded-full bg-sky-500/20 text-sky-300 font-black flex items-center justify-center">${i + 1}</span>
+        <div class="text-slate-300"><span class="font-bold text-white">${title}：</span>${escapeHtml(text)}</div>
+      </div>`
+    )
+    .join("");
+}
+
+/** 大廳的角色選擇。再點一次已選的角色 = 取消，交給系統隨機。 */
+function renderAvatarPicker() {
+  const picked = state?.me?.avatar_pref || null;
+  els.avatarPickHint.textContent = picked ? `想要：${ANIMAL_LABELS[picked]}（再點一次取消）` : "沒選就隨機分配";
+  els.avatarPicker.innerHTML = ANIMALS.map(
+    (id) => `
+      <button type="button" data-avatar="${id}" title="${ANIMAL_LABELS[id]}" aria-label="${ANIMAL_LABELS[id]}" aria-pressed="${picked === id}"
+        class="avatar-pick-btn aspect-square rounded-2xl border-2 p-1 active:scale-95 transition ${picked === id ? "border-sky-400 bg-sky-500/20" : "border-slate-800 bg-slate-950"}">
+        <img src="/static/stage3d/avatars/${id}.png" alt="" class="w-full h-full object-contain" />
+      </button>`
+  ).join("");
+  els.avatarPicker.querySelectorAll(".avatar-pick-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.avatar;
+      if (!wsClient.send("SET_AVATAR", { avatar: id === picked ? null : id })) {
+        showToast("連線中斷，角色尚未送出，請稍後重試");
+      }
+    });
+  });
+}
+
+function renderRules() {
+  const html = rulesHtml();
+  els.lobbyRules.innerHTML = html;
+  els.modalRules.innerHTML = html;
+}
+
+els.rulesBtn.addEventListener("click", () => {
+  renderRules();
+  els.rulesModal.classList.remove("hidden");
+});
+els.rulesCloseBtn.addEventListener("click", () => els.rulesModal.classList.add("hidden"));
+els.rulesModal.addEventListener("click", (e) => {
+  if (e.target === els.rulesModal) els.rulesModal.classList.add("hidden");
+});
+
+function updateSpeechCounter() {
+  const len = els.speechInput.value.length;
+  els.speechCounter.textContent = `${len} / ${SPEECH_MAX}`;
+  els.speechCounter.className = `font-mono shrink-0 ml-2 ${len >= SPEECH_MAX ? "text-rose-400 font-bold" : len >= SPEECH_MAX - 10 ? "text-amber-400" : ""}`;
+}
+
+/** 等別人發言時底部顯示的文字，附上已經等了幾秒。 */
+function waitingSpeechText() {
+  if (!state.current_speaker_id) return "換下一位發言中...";
+  const sec = Math.max(0, Math.floor((Date.now() - turnStartedAt) / 1000));
+  return `等待 ${findPlayerName(state.current_speaker_id)} 發言中...${sec >= 5 ? `（已 ${sec} 秒）` : ""}`;
+}
+
+const LEVEL_STYLE = {
+  LOW: ["低", "bg-emerald-500/20 text-emerald-300"],
+  MEDIUM: ["中", "bg-amber-500/20 text-amber-300"],
+  HIGH: ["高", "bg-rose-500/30 text-rose-200"],
+};
+
+/** 揭曉後的個人回饋：勝負、被當成 AI 的比例、每句發言的探測器分數、投票紀錄。 */
+function myRecapHtml(rev) {
+  const meP = rev.players?.find((p) => p.id === session.player_id);
+  if (!meP) return "";
+  const roleText = meP.role === "undercover" ? "臥底" : "平民";
+  // 主持人強制結束時沒有勝負，這時只顯示身分
+  const hasWinner = rev.winner === "UNDERCOVER_WIN" || rev.winner === "CIVILIAN_WIN";
+  const won = hasWinner && (meP.role === "undercover") === (rev.winner === "UNDERCOVER_WIN");
+  const resultText = hasWinner ? `你是${roleText}・${won ? "獲勝" : "落敗"}` : `你是${roleText}`;
+
+  const stats = rev.turing_stats || {};
+  const mine = stats.player_suspicion_rates?.find((r) => r.player_id === session.player_id);
+  // 自己不能投自己，所以分母要扣掉自己那一票
+  const iVoted = stats.voter_results?.some((v) => v.guesser_id === session.player_id);
+  const others = Math.max(0, (stats.total_voters || 0) - (iVoted ? 1 : 0));
+  const turingLine =
+    mine && others > 0
+      ? `${others} 位投票者裡，有 <span class="font-black text-white">${mine.votes}</span> 位把你當成 AI${mine.votes === 0 ? "，沒人懷疑你" : ""}。`
+      : "這局沒有其他人參加猜 AI 投票。";
+  const guessBoard = stats.leaderboard || [];
+  const myRank = guessBoard.find((r) => r.guesser_id === session.player_id);
+  const rankLine = myRank
+    ? `你在猜 AI 排行榜第 <span class="font-black text-white">${myRank.rank}</span> 名（共 ${guessBoard.length} 人，${myRank.score} 分）。`
+    : "";
+
+  const scoreById = new Map(
+    (rev.lie_scores || [])
+      .filter((s) => s.player_id === session.player_id && s.mode === "speech_only")
+      .map((s) => [s.speech_id, s])
+  );
+  const mySpeeches = (rev.speeches || []).filter((s) => s.player_id === session.player_id);
+  const speechRows = mySpeeches.length
+    ? mySpeeches
+        .map((s) => {
+          if (s.is_timeout) {
+            return `<div class="text-xs text-slate-500">第 ${s.round_num} 輪：超時，沒有發言</div>`;
+          }
+          const sc = scoreById.get(s.id);
+          const [label, cls] = LEVEL_STYLE[sc?.level] || ["", ""];
+          const badge = sc
+            ? `<span class="shrink-0 px-2 py-0.5 rounded-full text-[11px] font-bold ${cls}">說謊風險 ${label} ${Math.round(sc.score)}</span>`
+            : `<span class="shrink-0 px-2 py-0.5 rounded-full text-[11px] bg-slate-800 text-slate-400">沒有分數</span>`;
+          return `
+            <div class="space-y-0.5">
+              <div class="flex items-start justify-between gap-2">
+                <div class="text-sm text-white"><span class="text-xs text-slate-500">第 ${s.round_num} 輪${s.is_tie_break ? " PK" : ""}</span>　${escapeHtml(s.content)}</div>
+                ${badge}
+              </div>
+              ${sc?.explanation ? `<div class="text-[11px] text-slate-400 leading-relaxed">評語：${escapeHtml(sc.explanation)}</div>` : ""}
+            </div>`;
+        })
+        .join("")
+    : `<div class="text-xs text-slate-500">這局你沒有發言。</div>`;
+
+  const roleOf = new Map((rev.players || []).map((p) => [p.id, p]));
+  const myVotes = (rev.votes || []).filter((v) => v.voter_id === session.player_id);
+  const voteRows = myVotes.length
+    ? myVotes
+        .map((v) => {
+          const t = roleOf.get(v.target_id);
+          const hit = t?.role === "undercover";
+          return `<div class="text-xs text-slate-300">第 ${v.round_num} 輪${v.is_tie_break ? " PK" : ""}：投給 <span class="font-bold text-white">${escapeHtml(t?.nickname || v.target_id)}</span>　<span class="${hit ? "text-emerald-300" : "text-slate-500"}">${hit ? "是臥底，投對了" : "是平民"}</span></div>`;
+        })
+        .join("")
+    : `<div class="text-xs text-slate-500">這局你沒有投票。</div>`;
+
+  return `
+    <div class="flex items-center justify-between">
+      <div class="text-sm font-black text-white">你的本局回顧</div>
+      <span class="px-2.5 py-0.5 rounded-full text-xs font-black ${won ? "bg-emerald-500/20 text-emerald-300" : "bg-slate-800 text-slate-400"}">${resultText}</span>
+    </div>
+    <div class="text-xs text-slate-300">${turingLine}</div>
+    ${rankLine ? `<div class="text-xs text-slate-300">${rankLine}</div>` : ""}
+    <div class="space-y-2">
+      <div class="text-xs font-bold text-sky-300">你的發言與說謊探測器的分數（0–100，越高越可疑）</div>
+      ${speechRows}
+    </div>
+    <div class="space-y-1">
+      <div class="text-xs font-bold text-sky-300">你的投票</div>
+      ${voteRows}
+    </div>`;
+}
+
 function checkOwnWordClientSide() {
+  updateSpeechCounter();
   const val = els.speechInput.value.trim();
   const forbidden = myWord && normalizeWord(myWord) && normalizeWord(val).includes(normalizeWord(myWord));
   els.wordWarning.classList.toggle("hidden", !forbidden);
@@ -195,6 +383,8 @@ function render() {
     } else {
       els.lobbySubtext.textContent = `場上席次 ${state.players.length} / ${state.config_public.total_players} 人｜觀眾 ${state.spectator_count} 人`;
     }
+    renderRules();
+    renderAvatarPicker();
     els.lobbyPlayersGrid.innerHTML = state.players
       .map(
         (p) => `
@@ -298,6 +488,16 @@ function render() {
     }
   }
 
+  // 等別人發言時顯示一則提示，每換一位發言者換一則
+  const waitingOthersSpeech =
+    (state.phase === "SPEAKING" || state.phase === "TIE_BREAKING") &&
+    state.current_speaker_id !== session.player_id &&
+    me.is_alive;
+  els.waitTip.classList.toggle("hidden", !waitingOthersSpeech);
+  if (waitingOthersSpeech) {
+    els.waitTip.textContent = `小提示：${WAIT_TIPS[(state.speeches?.length || 0) % WAIT_TIPS.length]}`;
+  }
+
   // 3. 底部操作區切換
   const isMySpeakTurn =
     (state.phase === "SPEAKING" || state.phase === "TIE_BREAKING") &&
@@ -340,9 +540,7 @@ function render() {
     } else if (me.is_alive === false && inGame) {
       els.waitingDock.textContent = "你已出局，可持續觀戰等待賽後猜 AI！";
     } else if (state.phase === "SPEAKING" || state.phase === "TIE_BREAKING") {
-      els.waitingDock.textContent = state.current_speaker_id
-        ? `等待 ${findPlayerName(state.current_speaker_id)} 發言中...`
-        : "換下一位發言中...";
+      els.waitingDock.textContent = waitingSpeechText();
     } else {
       els.waitingDock.textContent = PHASE_LABELS[state.phase] || "等待中...";
     }
@@ -419,6 +617,9 @@ function render() {
       <div class="text-base font-bold text-white">${wordsLine}</div>
       ${scoreLine}
     `;
+    const recap = myRecapHtml(rev);
+    els.revealMyRecap.innerHTML = recap;
+    els.revealMyRecap.classList.toggle("hidden", !recap);
     els.revealPlayersList.innerHTML = rev.players
       .map(
         (p) => `
@@ -482,16 +683,45 @@ els.submitAiGuessBtn.addEventListener("click", () => {
 });
 
 // 每秒更新倒數計時器與串流緩衝提示（不暴露誰是 AI）
+const COUNTDOWN_URGENT_SEC = 10;
+const BADGE_BASE = "shrink-0 px-3 py-1 rounded-full font-mono font-black tabular-nums";
+let countdownKey = null; // 這一段倒數是哪個 deadline
+let countdownTotal = 0; // 這一段倒數一開始有幾秒（給進度條算比例）
+
+// 這個倒數是不是在等「我」行動（發言、投票、猜詞）
+function countdownIsMine() {
+  const me = state.me;
+  if (!me || !session?.player_id) return false;
+  if (state.phase === "SPEAKING" || state.phase === "TIE_BREAKING") return state.current_speaker_id === session.player_id;
+  if (state.phase === "VOTING") return Boolean(me.is_alive) && !me.has_voted;
+  if (state.phase === "GUESS_WORD") return state.guessing_player_id === session.player_id;
+  return false;
+}
+
 setInterval(() => {
   if (!state || !state.deadline_ts) {
     els.countdownBadge.classList.add("hidden");
+    els.countdownBarWrap.classList.add("hidden");
+    countdownKey = null;
   } else {
     const sec = remainingSeconds(state.deadline_ts);
     if (sec === null) {
       els.countdownBadge.classList.add("hidden");
+      els.countdownBarWrap.classList.add("hidden");
     } else {
-      els.countdownBadge.textContent = `${sec}s`;
-      els.countdownBadge.classList.remove("hidden");
+      if (countdownKey !== state.deadline_ts) {
+        countdownKey = state.deadline_ts;
+        countdownTotal = Math.max(sec, 1);
+      }
+      const mine = countdownIsMine();
+      const urgent = sec <= COUNTDOWN_URGENT_SEC;
+      els.countdownBadge.textContent = mine ? `剩 ${sec} 秒` : `${sec}s`;
+      els.countdownBadge.className = urgent
+        ? `${BADGE_BASE} bg-rose-600 text-white ${mine ? "text-xl animate-pulse" : "text-lg"}`
+        : `${BADGE_BASE} bg-amber-500/20 text-amber-300 ${mine ? "text-xl" : "text-lg"}`;
+      els.countdownBarWrap.classList.toggle("hidden", !mine);
+      els.countdownBar.style.width = `${Math.max(0, Math.min(100, (sec / countdownTotal) * 100))}%`;
+      els.countdownBar.className = `h-full rounded-full ${urgent ? "bg-rose-500" : "bg-amber-400"}`;
       if (state.phase === "GUESS_WORD") {
         els.guessWordTimer.textContent = `${sec}s`;
       }
@@ -505,6 +735,9 @@ setInterval(() => {
     state.current_speaker_id !== session.player_id
   ) {
     const now = Date.now();
+    if (state.me?.is_alive !== false && !els.waitingDock.classList.contains("hidden")) {
+      els.waitingDock.textContent = waitingSpeechText();
+    }
     if (
       now - turnStartedAt > 5000 &&
       now - lastTypingEventAt > 4000 &&

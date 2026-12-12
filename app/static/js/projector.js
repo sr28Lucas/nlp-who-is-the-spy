@@ -133,6 +133,7 @@ let state = null;
 const stage3d = {
   frame: document.getElementById("stage3dFrame"),
   wrap: document.getElementById("stage3dWrap"),
+  revealSlot: document.getElementById("revealStageSlot"),
   seats: 0,
   ready: false,
 };
@@ -143,14 +144,36 @@ if (use2dStage) {
   document.getElementById("speechCol")?.classList.replace("lg:col-span-4", "lg:col-span-8");
 }
 
+// 揭曉時把 3D 圓桌搬進揭曉頁第 1 步（勝方戴皇冠），其他階段放回遊戲區。
+// iframe 換位置會自己重新載入，載好後會再送一次 spy-stage-ready。
+function placeStage3d() {
+  if (use2dStage || !stage3d.wrap || !stage3d.revealSlot) return;
+  const inReveal = state.phase === "ANALYSIS_REVEAL";
+  const home = inReveal ? stage3d.revealSlot : els.gameSection;
+  if (stage3d.wrap.parentElement === home) return;
+  home.prepend(stage3d.wrap);
+  stage3d.ready = false;
+  stage3d.wrap.classList.toggle("h-[75vh]", !inReveal);
+  stage3d.wrap.classList.toggle("h-[52vh]", inReveal);
+  els.revealHeaderCard?.classList.toggle("p-10", !inReveal);
+  els.revealHeaderCard?.classList.toggle("p-6", inReveal);
+}
+
 // 3D 圓桌在 iframe 裡，只負責畫面：這裡把 FULL_STATE_SYNC 的公開狀態轉送過去。
 function syncStage3d() {
   if (use2dStage || !state || !stage3d.frame) return;
+  placeStage3d();
   const n = state.config_public?.total_players || state.players.length || 6;
-  if (n !== stage3d.seats) {
+  // 每個座位的角色由伺服器在開局時分配；角色換了就要重新載入舞台的模型
+  const avatars = [...state.players]
+    .sort((a, b) => (a.seat_index ?? 0) - (b.seat_index ?? 0))
+    .map((p) => p.avatar || "");
+  const avatarKey = avatars.some(Boolean) ? avatars.join(",") : "";
+  if (n !== stage3d.seats || avatarKey !== stage3d.avatarKey) {
     stage3d.seats = n;
+    stage3d.avatarKey = avatarKey;
     stage3d.ready = false;
-    stage3d.frame.src = `/static/stage3d/stage.html?embed=1&n=${n}${stageQuality}`;
+    stage3d.frame.src = `/static/stage3d/stage.html?embed=1&n=${n}${avatarKey ? `&a=${avatarKey}` : ""}${stageQuality}`;
     return;
   }
   if (stage3d.ready) {
@@ -252,7 +275,39 @@ function renderAiThinkingPanel(rev) {
   }
 }
 
+// 猜 AI 排行榜（場上真人和觀眾一起排）
+function renderGuessLeaderboard(rev) {
+  const el = document.getElementById("guessLeaderboard");
+  if (!el) return;
+  const board = rev.turing_stats?.leaderboard || [];
+  if (!board.length) {
+    el.innerHTML = `<li class="text-slate-500 text-base">這一局沒有人參加猜 AI。</li>`;
+    return;
+  }
+  const medal = { 1: "🥇", 2: "🥈", 3: "🥉" };
+  el.innerHTML = board
+    .slice(0, 10)
+    .map((r) => {
+      const notes = [];
+      if (r.final_voted) notes.push(r.perfect ? "最終全中" : `最終猜中 ${r.final_correct} 位`);
+      else notes.push("沒有投最終票");
+      if (r.round_points) notes.push(`每輪直覺 +${r.round_points}`);
+      if (r.first_hit_round != null) notes.push(`第 ${r.first_hit_round} 輪就標中`);
+      return `<li class="flex items-center gap-3 rounded-2xl px-3 py-2 border ${r.rank === 1 ? "bg-amber-500/15 border-amber-400/60" : "bg-slate-950/60 border-slate-800"}">
+        <span class="w-9 text-center text-2xl font-black text-slate-300">${medal[r.rank] || r.rank}</span>
+        <span class="flex-1 min-w-0">
+          <span class="block text-lg font-black text-white truncate">${escapeHtml(r.guesser_nickname)}
+            <span class="text-xs font-bold text-slate-400">${r.guesser_type === "spectator" ? "觀眾" : "場上玩家"}</span></span>
+          <span class="block text-sm text-slate-400 truncate">${notes.join("・")}</span>
+        </span>
+        <span class="text-2xl font-black font-mono text-amber-300">${r.score}</span>
+      </li>`;
+    })
+    .join("");
+}
+
 function renderTuringChartPanel(rev) {
+  renderGuessLeaderboard(rev);
   const stats = rev.turing_stats || {
     total_voters: 0,
     perfect_match_rate: 0,

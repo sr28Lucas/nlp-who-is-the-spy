@@ -134,6 +134,14 @@ async def websocket_endpoint(
                                 ),
                             )
 
+                elif msg_type == "SET_AVATAR":
+                    if parsed_type != ClientType.PLAYER:
+                        raise GameEngineError("僅玩家可以選角色")
+                    avatar = payload.get("avatar")
+                    await engine.set_avatar_preference(
+                        client_id, str(avatar) if avatar else None
+                    )
+
                 elif msg_type == "SUBMIT_SPEECH":
                     if parsed_type != ClientType.PLAYER:
                         raise GameEngineError("僅玩家可以送出發言")

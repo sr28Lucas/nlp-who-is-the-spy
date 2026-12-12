@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,8 @@ from app.core.validator import (
 from app.core.ws_manager import ConnectionManager
 from app.models.database import Database
 from app.models.schemas import (
+    AVATAR_IDS,
+    AIGuessRecord,
     AISpeechDecision,
     AITraceRecord,
     CampMode,
@@ -263,6 +266,27 @@ async def test_full_game_civilian_win_and_restart() -> None:
     assert reveal["turing_stats"]["total_voters"] == 2
     assert reveal["turing_stats"]["perfect_match_count"] == 1
     assert reveal["turing_stats"]["perfect_match_rate"] == 50.0
+
+    # 猜 AI 排行榜：全中的玩家 10 + 10 分排第一，猜錯的觀眾 0 分
+    board = reveal["turing_stats"]["leaderboard"]
+    assert [r["guesser_id"] for r in board] == [civilians[0].id, spec.id]
+    assert (board[0]["score"], board[0]["perfect"], board[0]["rank"]) == (20, True, 1)
+    assert (board[1]["score"], board[1]["final_correct"], board[1]["rank"]) == (0, 0, 2)
+
+    # 觀眾對局中每輪標中 AI 會加分，並記下最早標中的回合
+    engine.ai_guesses.append(
+        AIGuessRecord(
+            guesser_id=spec.id,
+            guesser_nickname=spec.nickname,
+            guesser_type="spectator",
+            round_num=1,
+            is_final=False,
+            guessed_ids=[ai_id],
+            correct_count=1,
+        )
+    )
+    spec_row = next(r for r in engine.compute_guess_leaderboard() if r["guesser_id"] == spec.id)
+    assert (spec_row["score"], spec_row["round_points"], spec_row["first_hit_round"]) == (2, 2, 1)
 
     # 再開一局應保留真人玩家與觀眾並回到 LOBBY
     await engine.restart_to_lobby()
@@ -688,3 +712,62 @@ async def test_real_timer_timeout_and_second_tie_never_hang(tmp_path: Path) -> N
         engine.cleanup()
     finally:
         await db.close()
+
+
+async def test_avatar_preference_and_assignment() -> None:
+    """選角色：大廳只有本人看得到偏好；開局後每人都有角色，6 人以內不重複。"""
+    engine = GameEngine(
+        room_code="AVTR",
+        host_token="h",
+        projector_token="p",
+        config=RoomConfig(total_players=6, ai_count=3, undercover_count=1),
+        headless=True,
+        rng=random.Random(3),
+    )
+    a = await engine.add_human_player("阿明")
+    b = await engine.add_human_player("小美")
+    c = await engine.add_human_player("小華")
+
+    await engine.set_avatar_preference(a.id, "fox")
+    await engine.set_avatar_preference(b.id, "fox")  # 撞角色：開局隨機決定誰拿到
+    with pytest.raises(GameEngineError):
+        await engine.set_avatar_preference(a.id, "dragon")
+    ai_id = engine.ai_players[0].id
+    with pytest.raises(GameEngineError):
+        await engine.set_avatar_preference(ai_id, "pig")
+
+    # 大廳：本人看得到自己的偏好，別人的不公開（玩家、投影幕都一樣）
+    snap = engine.build_state_snapshot(ClientType.PLAYER, a.id)
+    assert snap["me"]["avatar_pref"] == "fox"
+    assert [p["avatar"] for p in snap["players"]] == ["fox", None, None]
+    proj = engine.build_state_snapshot(ClientType.PROJECTOR, "projector")
+    assert all(p["avatar"] is None for p in proj["players"])
+
+    await engine.start_game(WordPair(id="w01", civilian="牛奶", undercover="豆漿"))
+    avatars = {p.id: p.avatar for p in engine.players.values()}
+    assert set(avatars.values()) <= set(AVATAR_IDS)
+    assert len(set(avatars.values())) == 6  # 6 人 6 種，不重複
+    assert [avatars[a.id], avatars[b.id]].count("fox") == 1  # 兩人搶同一隻，只有一人拿到
+    assert avatars[c.id] is not None  # 沒選的人也會分到
+    game_snap = engine.build_state_snapshot(ClientType.PLAYER, a.id)
+    assert {p["id"]: p["avatar"] for p in game_snap["players"]} == avatars
+
+    with pytest.raises(GameEngineError):
+        await engine.set_avatar_preference(a.id, "pig")  # 開局後不能換
+
+
+async def test_avatar_assignment_allows_repeats_above_six_players() -> None:
+    engine = GameEngine(
+        room_code="AVT8",
+        host_token="h",
+        projector_token="p",
+        config=RoomConfig(total_players=8, ai_count=6, undercover_count=2),
+        headless=True,
+        rng=random.Random(4),
+    )
+    await engine.add_human_player("阿明")
+    await engine.add_human_player("小美")
+    await engine.start_game(WordPair(id="w01", civilian="牛奶", undercover="豆漿"))
+    counts = Counter(p.avatar for p in engine.players.values())
+    assert set(counts) <= set(AVATAR_IDS)
+    assert max(counts.values()) <= 2  # 8 人：每個角色最多 2 位

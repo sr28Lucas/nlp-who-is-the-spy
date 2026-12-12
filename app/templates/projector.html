@@ -104,7 +104,9 @@
     </nav>
 
     <!-- 第 1 步：誰贏了、兩個詞 -->
-    <div data-reveal-step="0" class="reveal-step flex-1 grid place-items-center">
+    <div data-reveal-step="0" class="reveal-step flex-1 flex flex-col items-center justify-center gap-5">
+      <!-- 3D 圓桌在揭曉時搬到這裡，勝方角色戴皇冠（2D 模式不搬） -->
+      <div id="revealStageSlot" class="w-full"></div>
       <div id="revealHeaderCard" class="w-full max-w-4xl rounded-3xl bg-slate-900 border border-slate-800 p-10 text-center space-y-6"></div>
     </div>
 
@@ -128,8 +130,18 @@
         </div>
       </div>
       <div class="text-base text-slate-400">每一條是一位玩家被猜成 AI 的比例。橘色是真的 AI。</div>
-      <div class="relative w-full flex-1 min-h-[45vh] rounded-3xl bg-slate-900 border border-slate-800 p-6 overflow-hidden">
-        <canvas id="turingChart"></canvas>
+      <div class="flex-1 grid grid-cols-1 lg:grid-cols-3 gap-4 min-h-0">
+        <div class="relative lg:col-span-2 min-h-[45vh] rounded-3xl bg-slate-900 border border-slate-800 p-6 overflow-hidden">
+          <canvas id="turingChart"></canvas>
+        </div>
+        <!-- 猜 AI 排行榜：最終投票 + 觀眾每輪直覺標記 -->
+        <div class="rounded-3xl bg-slate-900 border border-slate-800 p-5 flex flex-col gap-3 min-h-0">
+          <div>
+            <h3 class="text-2xl font-black text-white">猜 AI 排行榜</h3>
+            <div class="text-sm text-slate-400 mt-1">最終投票猜中一位 10 分，全中再加 10 分。觀眾每輪標中一位 2 分。</div>
+          </div>
+          <ol id="guessLeaderboard" class="flex-1 overflow-y-auto space-y-2"></ol>
+        </div>
       </div>
     </div>
 
