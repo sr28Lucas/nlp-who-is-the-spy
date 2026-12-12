@@ -120,7 +120,7 @@ export class GameWSClient {
     ws.onclose = (evt) => {
       this._stopPing();
       // 4003 (Unauthorized) 或 4004 (Room not found) 不再無限重連
-      if (evt.code === 4003 || evt.code === 4004) {
+      if (evt.code === 4000 || evt.code === 4003 || evt.code === 4004) {
         this.onStatusChange("rejected", evt.reason || `連線被拒 (${evt.code})`);
         return;
       }

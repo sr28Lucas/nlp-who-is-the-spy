@@ -693,7 +693,7 @@ const wsClient = new GameWSClient({
       els.connDot.className = "w-3 h-3 rounded-full bg-emerald-400";
     } else if (status === "rejected") {
       els.connDot.className = "w-3 h-3 rounded-full bg-rose-500";
-      showToast(`權限驗證失敗（${reason || "缺少有效 host_token"}），請由建房頁重新進入`, true);
+      showToast(reason || "權限驗證失敗（缺少有效 host_token），請由建房頁重新進入", true);
     } else {
       els.connDot.className = "w-3 h-3 rounded-full bg-amber-400 animate-pulse";
     }

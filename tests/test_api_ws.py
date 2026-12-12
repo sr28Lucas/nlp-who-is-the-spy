@@ -87,12 +87,21 @@ def test_rest_api_pages_and_auth_isolation(tmp_path: Path) -> None:
         )
 
         # 6. WebSocket 權限驗證：偽造 host token 應被拒絕 (4003)
+        # 伺服器會先 accept 再關閉，瀏覽器才讀得到代碼並停止重連
         with (
+            client.websocket_connect(f"/ws/{code}?token=fake_token&client_type=host") as ws_bad,
             pytest.raises(WebSocketDisconnect) as exc_info,
-            client.websocket_connect(f"/ws/{code}?token=fake_token&client_type=host"),
         ):
-            pass
+            ws_bad.receive_json()
         assert exc_info.value.code == 4003
+
+        # 6b. 房間不存在（例如伺服器重啟後的舊分頁）應收到 4004
+        with (
+            client.websocket_connect("/ws/ZZZZ?token=anything&client_type=player") as ws_gone,
+            pytest.raises(WebSocketDisconnect) as exc_info,
+        ):
+            ws_gone.receive_json()
+        assert exc_info.value.code == 4004
 
         # 7. 正常連線並驗證角色過濾快照 + 即時設定與 QR 更新
         with (

@@ -66,20 +66,26 @@ async def websocket_endpoint(
     container: AppContainer = websocket.app.state.container
     code = room_code.strip().upper()
 
+    # 先 accept 再用自訂代碼關閉：握手前就關的話瀏覽器只會看到 HTTP 403（close code 1006），
+    # 前端分不出「房間不存在」和「暫時斷線」，會一直重連。
+    async def reject(close_code: int, reason: str) -> None:
+        await websocket.accept()
+        await websocket.close(code=close_code, reason=reason)
+
     try:
         parsed_type = ClientType(client_type.lower())
     except ValueError:
-        await websocket.close(code=4000, reason="Invalid client_type")
+        await reject(4000, "連線參數錯誤")
         return
 
     engine = container.room_manager.get_room(code)
     if engine is None:
-        await websocket.close(code=4004, reason="Room not found")
+        await reject(4004, "這個房間已經不存在，請回首頁重新加入")
         return
 
     client_id = container.room_manager.verify_token(code, parsed_type, token)
     if client_id is None:
-        await websocket.close(code=4003, reason="Unauthorized token")
+        await reject(4003, "身分驗證失敗，請回首頁重新加入")
         return
 
     await websocket.accept()

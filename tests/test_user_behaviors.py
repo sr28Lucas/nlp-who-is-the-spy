@@ -112,12 +112,12 @@ def test_chaotic_classroom_user_behaviors_and_security(tmp_path: Path) -> None:
 
         # 3. 安全滲透：玩家拿自己的 session_token 企圖連上 host WS 必須被拒 (4003)
         with (
-            pytest.raises(WebSocketDisconnect) as exc_info,
             client.websocket_connect(
                 f"/ws/{code}?token={humans[0]['session_token']}&client_type=host"
-            ),
+            ) as ws_bad,
+            pytest.raises(WebSocketDisconnect) as exc_info,
         ):
-            pass
+            ws_bad.receive_json()
         assert exc_info.value.code == 4003
 
         # 4. 四端全部連線

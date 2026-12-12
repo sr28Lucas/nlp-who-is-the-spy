@@ -811,6 +811,10 @@ const wsClient = new GameWSClient({
   roomCode,
   token: projectorToken,
   clientType: "projector",
+  onStatusChange(status, reason) {
+    // 房間不存在或驗證失敗時不會再重連，要讓主持人知道投影幕停住了
+    if (status === "rejected") els.phaseBadge.textContent = reason || "無法連入房間";
+  },
   onEvent(msg) {
     if (msg.type === "FULL_STATE_SYNC") {
       state = msg.payload;
