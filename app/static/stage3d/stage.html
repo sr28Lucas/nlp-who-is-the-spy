@@ -41,7 +41,6 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 'Noto Sans TC'
 #ctl button{width:44px;height:44px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.06);color:var(--ink);font:700 16px/1 inherit;cursor:pointer}
 #ctl button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 #ctl span{font-size:13px;color:var(--mute);min-width:64px;text-align:center}
-#note{left:16px;bottom:16px;font-size:13px;color:var(--mute);max-width:46ch;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px 12px}
 #legend{left:50%;bottom:16px;transform:translateX(-50%);background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:8px 16px;font-size:15px;font-weight:700;white-space:nowrap}#legend .r{color:#ff6b6b}#legend .g{color:#4fe08f}
 #load{top:50%;left:50%;transform:translate(-50%,-50%);font-size:18px;font-weight:700}
 .tag{font:700 13px/1 'Noto Sans TC',sans-serif;color:var(--ink);background:rgba(20,17,28,.85);border:1px solid var(--line);padding:5px 9px 5px 7px;border-radius:999px;white-space:nowrap;display:flex;align-items:center;gap:6px}
@@ -53,13 +52,12 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 'Noto Sans TC'
 .tag b.ai{background:var(--acc);color:#1a1008}
 .tag b.ok{background:#e9e4f2;color:#2b2d42}
 .bub{font:700 18px/1.35 'Noto Sans TC',sans-serif;color:#2b2d42;background:#fff;border:3px solid #2b2d42;border-radius:16px;padding:8px 14px;white-space:nowrap;box-shadow:0 4px 0 var(--acc)}
-@media (max-width:700px){#roster{display:none}#note{display:none}.bub{font-size:15px}#legend{white-space:normal;width:90vw;border-radius:14px;bottom:92px}}
+@media (max-width:700px){#roster{display:none}.bub{font-size:15px}#legend{white-space:normal;width:90vw;border-radius:14px;bottom:92px}}
 </style>
 <div id="stage"></div>
 <div id="vig"></div>
-<div id="head" class="hud"><h1 id="title">誰是臥底・第 1 輪</h1><p id="sub">6 位玩家裡有 2 個 AI</p></div>
-<div id="roster" class="hud"><h2>玩家（腳本示範，不是真實對局）</h2><ol id="list"></ol></div>
-<div id="note" class="hud">示意原型：發言、投票與說謊探測器燈號都是預先寫好的腳本。角色由 Gemini 設計、騰訊混元 3D 生成。</div>
+<div id="head" class="hud"><h1 id="title">誰是臥底・第 1 輪</h1><p id="sub"></p></div>
+<div id="roster" class="hud"><h2>玩家</h2><ol id="list"></ol></div>
 <div id="load" class="hud">載入角色…</div>
 <div id="legend" class="hud" hidden>頭上的燈是說謊探測器（示意）：<b class="r">紅燈</b>＝偵測到說謊，<b class="g">綠燈</b>＝沒有</div>
 <div id="ctl" class="hud" aria-label="播放控制">
@@ -89,11 +87,8 @@ const QS = new URLSearchParams(location.search);
 /* embed mode: the game's projector page puts this stage in an iframe and sends it the game state */
 const EMBED = QS.has('embed');
 if (EMBED) {
-  /* 投影幕嵌入時，一開始就藏起原型的示範標籤；不要等 6 個模型載完才藏，否則載入那幾秒會露出「腳本示範」 */
+  /* 投影幕嵌入時，一開始就藏起播放鍵，不用等 6 個模型載完 */
   document.getElementById('ctl').hidden = true;
-  document.getElementById('note').hidden = true;
-  document.querySelector('#roster h2').textContent = '玩家';
-  document.getElementById('sub').textContent = '';
 }
 const ANIMALS = [
   { id: 'pig', label: '小豬', line: '早餐常喝', color: '#f4a3b8' },
@@ -118,7 +113,7 @@ const STEPS = [
   { t: '4 號 狐狸 出局', s: '得到 4 票，比其他人都多', out: true, ms: 3800 },
   { t: '揭曉：兩個 AI 在這裡', s: '4 號狐狸是 AI 臥底，6 號小象是 AI 平民', reveal: true, ms: 8000 }
 ];
-/* figurines: Gemini concept art turned into 3D with Tencent HY 3D; url null = simple stand-in figure. yaw = extra turn if a model faces the wrong way */
+/* figurines: url null = simple stand-in figure. yaw = extra turn if a model faces the wrong way */
 const MODEL = Object.fromEntries(ANIMALS.map((a) => [a.id, { url: '/static/stage3d/models/' + a.id + '.glb', yaw: 0 }]));
 const FIG_H = 1.35, SEAT_Y = 0.95, R = 4.1, TABLE_Y = 1.1;
 const qp = QS.get('q');
@@ -335,7 +330,7 @@ P.forEach((p, i) => { const li = document.getElementById('r' + i); li.style.setP
 /* ---------- models ---------- */
 function toyFinish(m) {
   const mats = Array.isArray(m.material) ? m.material : [m.material];
-  if (mats.some((o) => o.metallicRoughnessMap)) return; /* AI figurines already carry PBR maps: keep them */
+  if (mats.some((o) => o.metallicRoughnessMap)) return; /* these figurines already carry PBR maps: keep them */
   const out = mats.map((o) => new THREE.MeshPhysicalMaterial({ map: o.map || null, color: o.color ? o.color.clone() : new THREE.Color('#fff'), normalMap: o.normalMap || null, vertexColors: !!o.vertexColors, roughness: 0.42, metalness: 0, clearcoat: 0.7, clearcoatRoughness: 0.22 }));
   m.material = Array.isArray(m.material) ? out : out[0];
 }
@@ -481,9 +476,6 @@ function setNames(names) {
   });
 }
 function startEmbed() {
-  document.getElementById('ctl').hidden = true;
-  document.getElementById('note').hidden = true;
-  document.querySelector('#roster h2').textContent = '玩家';
   let S = null, hold = null, holdTimer = null, seen = 0, lastNames = '';
   function draw() {
     if (!S) return;
