@@ -168,10 +168,13 @@ function render() {
     if (state.phase === "ASSIGNING") {
       els.statusText.textContent = "詞彙已發放！請先看右上角你的詞彙";
     } else if (state.phase === "SPEAKING" || state.phase === "TIE_BREAKING") {
-      const spName = findPlayerName(state.current_speaker_id);
+      const spName = state.current_speaker_id ? findPlayerName(state.current_speaker_id) : "";
       const isMe = state.current_speaker_id === session.player_id;
       const pkPrefix = state.phase === "TIE_BREAKING" ? "【平票 PK】" : "";
-      els.statusText.textContent = isMe ? `${pkPrefix}輪到你發言了！` : `${pkPrefix}等待 ${spName} 發言中...`;
+      // 兩人交棒的空檔 current_speaker_id 是 null，不要顯示「等待 null 發言中」
+      els.statusText.textContent = isMe
+        ? `${pkPrefix}輪到你發言了！`
+        : spName ? `${pkPrefix}等待 ${spName} 發言中...` : `${pkPrefix}換下一位發言中...`;
     } else if (state.phase === "VOTING") {
       els.statusText.textContent = state.is_tie_break_vote ? "平票重投！請在平票候選人中選出臥底" : "發言結束！請投票選出最可疑的臥底";
     } else if (state.phase === "ROUND_RESULT") {
@@ -337,7 +340,9 @@ function render() {
     } else if (me.is_alive === false && inGame) {
       els.waitingDock.textContent = "你已出局，可持續觀戰等待賽後猜 AI！";
     } else if (state.phase === "SPEAKING" || state.phase === "TIE_BREAKING") {
-      els.waitingDock.textContent = `等待 ${findPlayerName(state.current_speaker_id)} 發言中...`;
+      els.waitingDock.textContent = state.current_speaker_id
+        ? `等待 ${findPlayerName(state.current_speaker_id)} 發言中...`
+        : "換下一位發言中...";
     } else {
       els.waitingDock.textContent = PHASE_LABELS[state.phase] || "等待中...";
     }

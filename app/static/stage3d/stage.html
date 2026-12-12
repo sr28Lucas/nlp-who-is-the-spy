@@ -88,6 +88,13 @@ import { VerticalTiltShiftShader } from 'three/addons/shaders/VerticalTiltShiftS
 const QS = new URLSearchParams(location.search);
 /* embed mode: the game's projector page puts this stage in an iframe and sends it the game state */
 const EMBED = QS.has('embed');
+if (EMBED) {
+  /* 投影幕嵌入時，一開始就藏起原型的示範標籤；不要等 6 個模型載完才藏，否則載入那幾秒會露出「腳本示範」 */
+  document.getElementById('ctl').hidden = true;
+  document.getElementById('note').hidden = true;
+  document.querySelector('#roster h2').textContent = '玩家';
+  document.getElementById('sub').textContent = '';
+}
 const ANIMALS = [
   { id: 'pig', label: '小豬', line: '早餐常喝', color: '#f4a3b8' },
   { id: 'panda', label: '熊貓', line: '白色的', color: '#d9d6e4' },
