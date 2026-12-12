@@ -65,6 +65,16 @@ def create_app(settings: Settings | None = None, *, enable_auto_warmup: bool = T
     STATIC_DIR.mkdir(parents=True, exist_ok=True)
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
+    @app.middleware("http")
+    async def revalidate_scripts(request, call_next):
+        # JS 模組彼此 import：瀏覽器若沿用舊的 ws-client.js、卻拿到新的 player.js，
+        # 整頁會因為找不到新的 export 而壞掉。要求每次都用 ETag 向伺服器確認（沒變只回 304）。
+        response = await call_next(request)
+        path = request.url.path
+        if path.startswith("/static/") and path.endswith((".js", ".html")):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
+
     app.include_router(pages_router)
     app.include_router(rest_router)
     app.include_router(ws_router)
