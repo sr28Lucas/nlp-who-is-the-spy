@@ -4,7 +4,8 @@ __pycache__/
 *$py.class
 *.so
 .Python
-build/
+# 只忽略專案根目錄的 Python 打包產物；app/static/vendor/three/build/ 是網頁要用的 three.js，必須進 Git
+/build/
 dist/
 *.egg-info/
 .pytest_cache/
