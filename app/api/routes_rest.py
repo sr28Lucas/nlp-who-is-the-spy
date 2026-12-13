@@ -15,7 +15,7 @@ from app.ai.llm_provider import AVAILABLE_MODELS, OllamaProvider
 from app.api.deps import AppContainer, ContainerDep
 from app.core.game_engine import SHARED_NICKNAME_POOL, GameEngineError
 from app.core.room_manager import detect_lan_ip, generate_qr_base64
-from app.models.schemas import ClientType, GamePhase, RoomConfig
+from app.models.schemas import ClientType, GamePhase, RoomConfig, WSEvent
 
 router = APIRouter(prefix="/api", tags=["api"])
 
@@ -301,6 +301,18 @@ async def join_room(
         raise HTTPException(status_code=404, detail="找不到此房間，請確認房間碼")
 
     desired_role = payload.role
+    if desired_role == "player":
+        resumed = await engine.resume_disconnected_human(payload.nickname)
+        if resumed is not None:
+            return {
+                "room_code": engine.room_code,
+                "role": "player",
+                "player_id": resumed.id,
+                "nickname": resumed.nickname,
+                "session_token": resumed.session_token,
+                "redirect_url": f"/room/{engine.room_code}/player",
+                "resumed": True,
+            }
     if desired_role == "player" and (
         engine.phase != GamePhase.LOBBY or len(engine.human_players) >= engine.max_human_slots
     ):
@@ -356,6 +368,28 @@ async def update_room_public_url(
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="找不到此房間") from exc
     return {"room_code": room_code.upper(), "join_url": join_url, "qr_base64": qr_base64}
+
+
+@router.post("/launcher/public-url")
+async def launcher_replace_public_url(
+    payload: UpdatePublicUrlRequest,
+    container: ContainerDep,
+    x_launcher_token: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """只給一鍵啟動器用：外網通道重連後換新網址，並即時更新主控台與投影幕的 QR Code。"""
+    expected = container.settings.launcher_token
+    if not expected:
+        raise HTTPException(status_code=404, detail="Not Found")
+    if not x_launcher_token or not secrets.compare_digest(x_launcher_token, expected):
+        raise HTTPException(status_code=403, detail="啟動器 Token 不正確")
+    updated = container.room_manager.replace_global_public_url(payload.public_base_url)
+    for code, join_url, qr_b64 in updated:
+        await container.ws_manager.broadcast(
+            code,
+            WSEvent(type="QR_UPDATED", payload={"join_url": join_url, "qr_base64": qr_b64}),
+            only_client_types={ClientType.HOST, ClientType.PROJECTOR},
+        )
+    return {"public_base_url": container.settings.public_base_url, "rooms_updated": len(updated)}
 
 
 @router.get("/rooms/{room_code}/qr")

@@ -298,6 +298,20 @@ class GameEngine:
             await self._persist_room()
             await self._broadcast_snapshots()
 
+    async def resume_disconnected_human(self, nickname: str) -> PlayerInternal | None:
+        """用同一個暱稱接回「已斷線」的真人座位。
+
+        外網通道重連後網址會改變，手機在新網址讀不到原本的登入資料，
+        所以讓玩家重新掃碼、輸入原本的暱稱接回座位。只接回目前斷線中的座位，
+        避免別人用暱稱搶走還在線上的玩家。
+        """
+        cleaned = nickname.strip()
+        async with self._state_lock:
+            for p in self.human_players:
+                if p.nickname == cleaned and not p.connected:
+                    return p
+        return None
+
     async def add_human_player(self, nickname: str) -> PlayerInternal:
         async with self._state_lock:
             if self.phase != GamePhase.LOBBY:

@@ -151,6 +151,24 @@ class RoomManager:
         join_url = self.build_join_url(code)
         return join_url, generate_qr_base64(join_url)
 
+    def replace_global_public_url(self, new_base_url: str) -> list[tuple[str, str, str]]:
+        """外網通道重連、網址改變時使用：換掉全域公開網址，並更新仍在用舊網址的房間。
+
+        主持人在主控台手動指定的其他網址不會被覆蓋。
+        回傳每個被更新房間的 (房間碼, 加入網址, QR Code)。
+        """
+        old = self.settings.public_base_url.strip().rstrip("/")
+        new = new_base_url.strip().rstrip("/")
+        self.settings.public_base_url = new
+        updated: list[tuple[str, str, str]] = []
+        for code in list(self.rooms):
+            override = self.room_public_urls.get(code)
+            if override is not None and override != old:
+                continue
+            join_url, qr = self.update_room_public_url(code, new)
+            updated.append((code, join_url, qr))
+        return updated
+
     def get_room(self, room_code: str) -> GameEngine | None:
         return self.rooms.get(room_code.strip().upper())
 

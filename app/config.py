@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     app_host: str = "0.0.0.0"
     app_port: int = 8000
     public_base_url: str = ""
+    # 一鍵啟動器每次啟動時隨機產生；外網通道重連後，啟動器用它通知伺服器換新網址（空字串＝停用）
+    launcher_token: str = ""
     offline_mode: bool = False
 
     # LLM 後端選擇（可分開指派玩家與探測器／分析器以節省 Gemini 免費額度）

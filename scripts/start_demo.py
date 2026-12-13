@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import secrets
 import shutil
 import socket
 import subprocess
@@ -19,6 +20,7 @@ import sys
 import threading
 import time
 import webbrowser
+from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -233,6 +235,110 @@ def _start_ngrok(ngrok_exe: Path, port: int) -> tuple[subprocess.Popen[str] | No
     return None, ""
 
 
+TunnelStarter = Callable[[], "tuple[subprocess.Popen[str] | None, str]"]
+
+
+def _public_url_healthy(url: str) -> bool:
+    """從外網網址打一次 /api/health，確認通道真的通到本機伺服器。"""
+    try:
+        resp = httpx.get(
+            f"{url.rstrip('/')}/api/health",
+            timeout=8.0,
+            headers={"ngrok-skip-browser-warning": "1"},
+        )
+        return resp.status_code == 200
+    except httpx.HTTPError:
+        return False
+
+
+def _notify_server_new_url(port: int, token: str, url: str) -> bool:
+    """通知本機伺服器換新網址；伺服器會即時更新所有房間的 QR Code。"""
+    try:
+        resp = httpx.post(
+            f"http://127.0.0.1:{port}/api/launcher/public-url",
+            json={"public_base_url": url},
+            headers={"X-Launcher-Token": token},
+            timeout=5.0,
+        )
+        return resp.status_code == 200
+    except httpx.HTTPError:
+        return False
+
+
+class TunnelSupervisor:
+    """外網通道看門狗：通道斷了就自動重連，網址改變時通知伺服器更新 QR Code。
+
+    免費通道（localhost.run、Cloudflare Quick Tunnel）可能因網路逾時中斷，
+    重連後網址也會不同，所以不能只在啟動時取得一次網址。
+    """
+
+    def __init__(
+        self,
+        start_fn: TunnelStarter,
+        proc: subprocess.Popen[str] | None,
+        url: str,
+        notify_fn: Callable[[str], bool],
+        health_fn: Callable[[str], bool] = _public_url_healthy,
+        interval_sec: float = 15.0,
+        max_failures: int = 3,
+    ) -> None:
+        self.start_fn = start_fn
+        self.proc = proc
+        self.url = url
+        self.notify_fn = notify_fn
+        self.health_fn = health_fn
+        self.interval_sec = interval_sec
+        self.max_failures = max_failures
+        self.failures = 0
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def check_once(self) -> bool:
+        """檢查一次；需要時重連。回傳這次是否換了新網址。"""
+        alive = self.proc is not None and self.proc.poll() is None
+        if alive and self.health_fn(self.url):
+            self.failures = 0
+            return False
+        self.failures += 1
+        if alive and self.failures < self.max_failures:
+            return False  # 偶發逾時先容忍，連續失敗才重連
+
+        print("\n[反代] 偵測到外網通道中斷，正在重新連線...", flush=True)
+        _stop_proc(self.proc)
+        self.proc = None
+        new_proc, new_url = self.start_fn()
+        if not new_url:
+            print("[反代] 重新連線失敗，稍後再試（本機與同區網仍可使用）", flush=True)
+            return False
+        self.proc, self.failures = new_proc, 0
+        if new_url == self.url:
+            print(f"[反代] 通道已恢復，網址不變：{new_url}", flush=True)
+            return False
+        self.url = new_url
+        if self.notify_fn(new_url):
+            print(f"[反代] 通道已重新連線，新網址：{new_url}", flush=True)
+            print("       主控台與投影幕的 QR Code 已自動更新。", flush=True)
+            print("       已加入的手機請重新掃碼，輸入原本的暱稱即可接回座位。", flush=True)
+        else:
+            print(f"[反代] 新網址：{new_url}（通知伺服器失敗，請在主控台手動更新 QR Code）", flush=True)
+        return True
+
+    def _run(self) -> None:
+        while not self._stop.wait(self.interval_sec):
+            try:
+                self.check_once()
+            except Exception as exc:  # noqa: BLE001 - 看門狗不能因為單次錯誤停止
+                print(f"[反代] 看門狗檢查時發生錯誤：{exc}", flush=True)
+
+    def start(self) -> None:
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        _stop_proc(self.proc)
+
+
 def _prompt_interactive_mode() -> tuple[str, bool]:
     print("  [1] 現場 Demo 自動反代（推薦！優先免安裝 localhost.run，失敗自動切換 Cloudflare）")
     print("  [2] 指定 Cloudflare Quick Tunnel（自動檢查 DNS，異常時自動降級 localhost.run）")
@@ -296,8 +402,12 @@ def main() -> None:
 
     tunnel_proc: subprocess.Popen[str] | None = None
     public_url = ""
+    supervisor: TunnelSupervisor | None = None
 
-    try:
+    def _open_tunnel() -> tuple[subprocess.Popen[str] | None, str]:
+        """依選擇的模式開外網通道；看門狗重連時也呼叫這個函式。"""
+        tunnel_proc: subprocess.Popen[str] | None = None
+        public_url = ""
         if tunnel == "auto":
             tunnel_proc, public_url = _start_ssh_localhost_run(args.port)
             if not public_url:
@@ -305,8 +415,6 @@ def main() -> None:
                 if cf_exe is not None:
                     print("[反代] 自動切換備援：改試 Cloudflare Quick Tunnel...")
                     tunnel_proc, public_url = _start_cloudflare(cf_exe, args.port)
-            if not public_url:
-                print("[提示] 外部反代皆未就緒，將以本機／區網熱點模式啟動伺服器")
         elif tunnel == "ssh":
             tunnel_proc, public_url = _start_ssh_localhost_run(args.port)
         elif tunnel == "cloudflare":
@@ -325,9 +433,26 @@ def main() -> None:
                 print("[警告] 找不到 ngrok（已搜尋 PATH、專案內外與 Downloads），改以區網模式啟動")
             else:
                 tunnel_proc, public_url = _start_ngrok(ngrok_exe, args.port)
+        return tunnel_proc, public_url
+
+    try:
+        if tunnel != "none":
+            tunnel_proc, public_url = _open_tunnel()
+            if not public_url:
+                print("[提示] 外部反代皆未就緒，將以本機／區網熱點模式啟動伺服器")
 
         if public_url:
             env["PUBLIC_BASE_URL"] = public_url
+            launcher_token = secrets.token_urlsafe(24)
+            env["LAUNCHER_TOKEN"] = launcher_token
+            supervisor = TunnelSupervisor(
+                _open_tunnel,
+                tunnel_proc,
+                public_url,
+                notify_fn=lambda url: _notify_server_new_url(args.port, launcher_token, url),
+            )
+            supervisor.start()
+            print("[反代] 已開啟通道看門狗：每 15 秒檢查一次，斷線會自動重連並更新 QR Code")
 
         if not args.no_browser:
             def _open_browser() -> None:
@@ -359,13 +484,12 @@ def main() -> None:
     except KeyboardInterrupt:
         print("\n[停止] 收到中斷訊號，正在關閉服務...")
     finally:
-        if tunnel_proc is not None and tunnel_proc.poll() is None:
+        if supervisor is not None:
             print("[清理] 正在關閉反代進程...")
-            tunnel_proc.terminate()
-            try:
-                tunnel_proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                tunnel_proc.kill()
+            supervisor.stop()
+        elif tunnel_proc is not None and tunnel_proc.poll() is None:
+            print("[清理] 正在關閉反代進程...")
+            _stop_proc(tunnel_proc)
 
 
 if __name__ == "__main__":
